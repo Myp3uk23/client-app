@@ -15,7 +15,15 @@ jobs:
         with:
           channel: 'stable'
 
-      - run: flutter create --platforms=android --project-name client_app --org com.example .
+      - name: Создать папку android, не затирая наш код
+        run: |
+          mv lib lib_backup
+          cp pubspec.yaml pubspec.yaml.bak
+          flutter create --platforms=android --project-name client_app --org com.example .
+          rm -rf lib
+          mv lib_backup lib
+          mv pubspec.yaml.bak pubspec.yaml
+
       - run: flutter pub get
       - run: flutter build apk --release
 
