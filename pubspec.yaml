@@ -12,6 +12,7 @@ dependencies:
   sqflite: ^2.3.0
   path: ^1.8.3
   crypto: ^3.0.3
+  url_launcher: ^6.2.5
 
 flutter:
   uses-material-design: true
