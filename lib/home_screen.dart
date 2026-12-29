@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'login_screen.dart';
+import 'services_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   final Map<String, dynamic> user;
@@ -35,7 +36,20 @@ class HomeScreen extends StatelessWidget {
             const SizedBox(height: 4),
             Text('Роль: ${user['role']}'),
             const SizedBox(height: 24),
-            const Text('Здесь скоро будут услуги, заявки и магазин.'),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        ServicesScreen(isAdmin: user['role'] == 'admin'),
+                  ),
+                );
+              },
+              child: const Text('Услуги'),
+            ),
+            const SizedBox(height: 16),
+            const Text('Здесь скоро будут заявки и магазин.'),
           ],
         ),
       ),
