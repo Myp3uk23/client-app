@@ -20,6 +20,17 @@ class Repository {
     return _db.loginUser(login, password);
   }
 
-  // Здесь дальше будут методы для услуг, заявок, магазина.
-  // Все они будут выглядеть одинаково: Future<...> метод(...) { ... }
+  // ---------- Услуги ----------
+
+  Future<List<Map<String, dynamic>>> getServices() {
+    return _db.getServices();
+  }
+
+  Future<int> addService(String name, double price) {
+    return _db.addService(name, price);
+  }
+
+  Future<int> deleteService(int id) {
+    return _db.deleteService(id);
+  }
 }
