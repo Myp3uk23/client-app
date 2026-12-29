@@ -22,7 +22,7 @@ class DatabaseHelper {
     final path = join(await getDatabasesPath(), 'client_app.db');
     return openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE users(
@@ -33,10 +33,30 @@ class DatabaseHelper {
             role TEXT NOT NULL DEFAULT 'client'
           )
         ''');
+        await _createServices(db);
+      },
+      // Для уже установленного приложения (база версии 1)
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) await _createServices(db);
       },
     );
   }
 
+  Future<void> _createServices(Database db) async {
+    await db.execute('''
+      CREATE TABLE services(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        price REAL NOT NULL
+      )
+    ''');
+  }
+
+  // ---------- Пользователи ----------
+
+  // Все регистрируются как 'client'. Чтобы проверить роль администратора,
+  // поменяйте role на 'admin' в таблице users (например, через
+  // Database Inspector в Android Studio) и войдите заново.
   Future<int?> registerUser(String login, String password, String phone) async {
     final database = await db;
     try {
@@ -60,5 +80,22 @@ class DatabaseHelper {
     );
     if (result.isEmpty) return null;
     return result.first;
+  }
+
+  // ---------- Услуги ----------
+
+  Future<List<Map<String, dynamic>>> getServices() async {
+    final database = await db;
+    return database.query('services', orderBy: 'id DESC');
+  }
+
+  Future<int> addService(String name, double price) async {
+    final database = await db;
+    return database.insert('services', {'name': name, 'price': price});
+  }
+
+  Future<int> deleteService(int id) async {
+    final database = await db;
+    return database.delete('services', where: 'id = ?', whereArgs: [id]);
   }
 }
