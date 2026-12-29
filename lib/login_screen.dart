@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'db.dart';
 import 'home_screen.dart';
 import 'register_screen.dart';
@@ -14,6 +15,11 @@ class _LoginScreenState extends State<LoginScreen> {
   final _login = TextEditingController();
   final _password = TextEditingController();
   bool _loading = false;
+
+  // ⚠️ Если репозиторий называется иначе (не client-app) —
+  // поменяйте имя в ссылке ниже.
+  static const _updateUrl =
+      'https://github.com/Myp3uk23/client-app/releases/latest/download/app-release.apk';
 
   Future<void> _submit() async {
     if (_login.text.trim().isEmpty || _password.text.isEmpty) {
@@ -34,6 +40,13 @@ class _LoginScreenState extends State<LoginScreen> {
       context,
       MaterialPageRoute(builder: (_) => HomeScreen(user: user)),
     );
+  }
+
+  Future<void> _openUpdate() async {
+    final uri = Uri.parse(_updateUrl);
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      _show('Не удалось открыть браузер');
+    }
   }
 
   void _show(String text) {
@@ -76,6 +89,12 @@ class _LoginScreenState extends State<LoginScreen> {
                 if (ok == true) _show('Регистрация успешна. Теперь войдите.');
               },
               child: const Text('Зарегистрироваться'),
+            ),
+            const SizedBox(height: 32),
+            TextButton.icon(
+              onPressed: _openUpdate,
+              icon: const Icon(Icons.system_update),
+              label: const Text('Обновить приложение'),
             ),
           ],
         ),
