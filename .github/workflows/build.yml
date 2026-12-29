@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,10 +27,37 @@ jobs:
           mv lib_backup lib
           mv pubspec.yaml.bak pubspec.yaml
 
-      - run: flutter pub get
-      - run: flutter build apk --release
+      - name: Patch AndroidManifest for url_launcher
+        run: |
+          python3 - <<'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          with open(p, 'r', encoding='utf-8') as f:
+              s = f.read()
+          if '<queries>' not in s:
+              s = s.replace('</manifest>', '''    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+</manifest>''')
+              with open(p, 'w', encoding='utf-8') as f:
+                  f.write(s)
+          PY
 
-      - uses: actions/upload-artifact@v4
+      - run: flutter pub get
+      - run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
           name: app-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Build ${{ github.run_number }}
+          files: build/app/outputs/flutter-apk/app-release.apk
+          make_latest: true
