@@ -136,9 +136,9 @@ def find_header(all_rows):
 
     return name_col, price_col, header_row
     def process_rows(all_rows):
-    print('Всего строк прочитано:', len(all_rows))
-    name_col, price_col, header_row = find_header(all_rows)
-    print('Шапка: name_col =', name_col, ', price_col =', price_col, ', header_row =', header_row)
+        print('Всего строк прочитано:', len(all_rows))
+        name_col, price_col, header_row = find_header(all_rows)
+        print('Шапка: name_col =', name_col, ', price_col =', price_col, ', header_row =', header_row)
 
     if not price_col or not header_row:
         return []
