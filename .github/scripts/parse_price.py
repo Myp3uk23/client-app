@@ -41,7 +41,7 @@ function toFloat(v) {
 function cleanModel(s) {
   let r = s.replace(/\([^)]*\)/g, ' ');
   r = r.split('+')[0].split(',')[0];
-  r = r.replace(/\b(amoled|oled|lcd|tft|inc|incell|ориг\w*|копия|сервис\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|с\s+рамкой|без\s+рамки|в\s+сборе|шт)\b/gi, ' ');
+  r = r.replace(/\b(amoled|oled|lcd|tft|inc|incell|ориг\w*|копия|сервис\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|без\s+рамки|в\s+сборе|шт)\b/gi, ' ');
   r = r.replace(/\s+/g, ' ').trim();
   return r;
 }
@@ -69,12 +69,23 @@ function extractBrandModel(name) {
 
 function detectCategory(name) {
   const low = name.toLowerCase();
-  const bad = ['плат', 'контроллер', 'bms', 'программатор', 'jcid', 'шлейф', 'разъем', 'разъём', 'клемм', 'паяльн', 'стекл', 'пленк', 'плёнк', 'рамк', 'кнопк', 'скотч', 'инструмент', 'станция', 'анализатор', 'ламп', 'корпус', 'крышк'];
+  const bad = [
+    'плат', 'контроллер', 'bms', 'программатор', 'jcid', 'шлейф',
+    'разъем', 'разъём', 'клемм', 'паяльн', 'стекл', 'пленк', 'плёнк',
+    'кнопк', 'скотч', 'инструмент', 'станция', 'анализатор', 'ламп', 'корпус', 'крышк'
+  ];
   for (const w of bad) {
     if (low.includes(w)) return null;
   }
   if (low.includes('акб') || low.includes('аккумулятор') || low.includes('батаре')) return 'battery';
   if (low.includes('дисплей') || low.includes('экран') || (low.includes('модуль') && (low.includes('amoled') || low.includes('oled') || low.includes('lcd')))) return 'display';
+  return null;
+}
+
+function groupCategoryFromTitle(text) {
+  const low = text.toLowerCase();
+  if (low.includes('диспле')) return 'display';
+  if (low.includes('аккумулятор') || low.includes('батаре')) return 'battery';
   return null;
 }
 
@@ -110,7 +121,7 @@ function processRows(allRows) {
   for (let r = 0; r < scanRows; r++) {
     const row = allRows[r] || [];
     for (let c = 0; c < Math.min(row.length, 40); c++) {
-      const raw = String(row[c] || '').toLowerCase().replace(/\s+/g, ' ');
+      const raw = String(row[c] || '').toLowerCase().replace(/\s+/g, ' ').trim();
       if (!raw) continue;
 
       if (raw.includes('номенклатура') || raw.includes('наименование')) {
@@ -125,7 +136,7 @@ function processRows(allRows) {
         fallbackPriceCol = c;
         maxHeaderRow = Math.max(maxHeaderRow, r);
       }
-      if (raw === 'цена' || raw.includes('цена')) {
+      if (raw === 'цена' || raw.startsWith('цена')) {
         maxHeaderRow = Math.max(maxHeaderRow, r);
       }
     }
@@ -142,6 +153,7 @@ function processRows(allRows) {
   const best = new Map();
   const accepted = [];
   const rejected = [];
+  let currentGroup = null;
 
   for (let r = startRow; r < allRows.length; r++) {
     const row = allRows[r] || [];
@@ -161,10 +173,23 @@ function processRows(allRows) {
     if (!nameVal || typeof nameVal !== 'string' || nameVal.trim().length < 3) continue;
 
     const price = toFloat(priceCol < row.length ? row[priceCol] : null);
-    if (price === null || price <= 0) continue;
-
     const name = nameVal.trim().replace(/^\d\d-\d+\s*/, '');
-    const cat = detectCategory(name);
+
+    // Строка без цены — возможно, это заголовок группы (ДИСПЛЕИ, АККУМУЛЯТОРНЫЕ БАТАРЕИ и т.п.)
+    if (price === null || price <= 0) {
+      const grp = groupCategoryFromTitle(name);
+      if (grp) {
+        currentGroup = grp;
+      } else if (name.length < 60 && name === name.toUpperCase()) {
+        // другой крупный заголовок (АКСЕССУАРЫ, ОБОРУДОВАНИЕ) — сбрасываем группу
+        currentGroup = null;
+      }
+      continue;
+    }
+
+    let cat = detectCategory(name);
+    if (!cat && currentGroup) cat = currentGroup;
+
     if (!cat) {
       if (rejected.length < 8 && (name.toLowerCase().includes('диспл') || name.toLowerCase().includes('акб') || name.toLowerCase().includes('аккум'))) {
         rejected.push(name.slice(0, 120));
