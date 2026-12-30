@@ -1,23 +1,19 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart';
 
 /// Читает Excel (.xlsx) или CSV (.csv) и возвращает список:
 /// [{'brand': 'Apple', 'model': 'iPhone 13', 'price': 9500.0}, ...]
 Future<List<Map<String, dynamic>>> pickAndParsePriceFile() async {
-  final result = await FilePicker.pickFiles(
+  // В file_picker 12.x для одного файла используется pickFile()
+  final PlatformFile? file = await FilePicker.pickFile(
     type: FileType.custom,
     allowedExtensions: ['xlsx', 'csv'],
-    withData: true,
-    allowMultiple: false,
   );
-  if (result == null || result.files.isEmpty) return [];
+  if (file == null) return [];
 
-  final file = result.files.single;
-  final bytes = file.bytes ??
-      (file.path != null ? await File(file.path!).readAsBytes() : null);
-  if (bytes == null) return [];
+  final bytes = await file.readAsBytes();
+  if (bytes.isEmpty) return [];
 
   final ext = (file.extension ?? '').toLowerCase();
   if (ext == 'xlsx') {
@@ -143,4 +139,4 @@ List<Map<String, dynamic>> _parseCsv(List<int> bytes) {
     }
   }
   return out;
-}на
+}
