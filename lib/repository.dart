@@ -1,7 +1,9 @@
+import 'dart:convert';
+import 'package:flutter/services.dart' show rootBundle;
 import 'db.dart';
 
 /// Посредник между экранами и данными.
-/// Когда появится сервер — перепишем только этот файл.
+/// При переезде на сервер меняем реализацию только здесь.
 class Repository {
   static final Repository instance = Repository._();
   Repository._();
@@ -32,21 +34,49 @@ class Repository {
     return _db.deleteService(id);
   }
 
-  // ---------- Цены дисплеев ----------
+  // ---------- Прайс ремонта ----------
 
-  Future<List<String>> getDisplayBrands() {
-    return _db.getDisplayBrands();
+  /// Загружает прайс из assets/prices.json, если версия изменилась.
+  Future<void> syncBundledPrices({bool force = false}) async {
+    try {
+      final raw = await rootBundle.loadString('assets/prices.json');
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final version = (data['version'] ?? '').toString();
+      final currentVersion = await _db.getMeta('prices_version');
+      final count = await _db.getRepairPricesCount();
+
+      if (!force && currentVersion == version && count > 0) {
+        return;
+      }
+
+      final items = ((data['items'] ?? []) as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (items.isEmpty) return;
+
+      await _db.replaceRepairPrices(items, version);
+    } catch (_) {
+      // Если asset недоступен — работаем с тем, что уже есть в базе
+    }
   }
 
-  Future<List<Map<String, dynamic>>> getDisplayModels(String brand) {
-    return _db.getDisplayModels(brand);
+  Future<List<String>> getRepairBrands(String category) {
+    return _db.getRepairBrands(category);
   }
 
-  Future<double?> getDisplayPrice(String brand, String model) {
-    return _db.getDisplayPrice(brand, model);
+  Future<List<Map<String, dynamic>>> getRepairModels(
+    String category,
+    String brand,
+  ) {
+    return _db.getRepairModels(category, brand);
   }
 
-  Future<void> replaceDisplayPrices(List<Map<String, dynamic>> items) {
-    return _db.replaceDisplayPrices(items);
+  Future<double?> getRepairPrice(
+    String category,
+    String brand,
+    String model,
+  ) {
+    return _db.getRepairPrice(category, brand, model);
   }
 }
