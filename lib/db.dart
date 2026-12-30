@@ -22,7 +22,7 @@ class DatabaseHelper {
     final path = join(await getDatabasesPath(), 'client_app.db');
     return openDatabase(
       path,
-      version: 4,
+      version: 5,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE users(
@@ -41,7 +41,9 @@ class DatabaseHelper {
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createServices(db);
         if (oldVersion < 3) await _createDisplayPricesLegacy(db);
-        if (oldVersion < 4) {
+        if (oldVersion < 5) {
+          await db.execute('DROP TABLE IF EXISTS repair_prices');
+          await db.execute('DROP TABLE IF EXISTS meta');
           await _createRepairPrices(db);
           await _createMeta(db);
         }
@@ -77,7 +79,8 @@ class DatabaseHelper {
         category TEXT NOT NULL,
         brand TEXT NOT NULL,
         model TEXT NOT NULL,
-        price REAL NOT NULL
+        price REAL NOT NULL,
+        price_budget REAL
       )
     ''');
   }
@@ -90,8 +93,6 @@ class DatabaseHelper {
       )
     ''');
   }
-
-  // ---------- Пользователи ----------
 
   Future<int?> registerUser(String login, String password, String phone) async {
     final database = await db;
@@ -118,8 +119,6 @@ class DatabaseHelper {
     return result.first;
   }
 
-  // ---------- Услуги ----------
-
   Future<List<Map<String, dynamic>>> getServices() async {
     final database = await db;
     return database.query('services', orderBy: 'id DESC');
@@ -135,8 +134,6 @@ class DatabaseHelper {
     return database.delete('services', where: 'id = ?', whereArgs: [id]);
   }
 
-  // ---------- Мета ----------
-
   Future<String?> getMeta(String key) async {
     final database = await db;
     final rows = await database.query(
@@ -148,7 +145,8 @@ class DatabaseHelper {
     if (rows.isEmpty) return null;
     return rows.first['value'] as String?;
   }
-    Future<void> setMeta(String key, String value) async {
+
+  Future<void> setMeta(String key, String value) async {
     final database = await db;
     await database.insert(
       'meta',
@@ -157,12 +155,9 @@ class DatabaseHelper {
     );
   }
 
-  // ---------- Прайс ремонта ----------
-
   Future<int> getRepairPricesCount() async {
     final database = await db;
-    final res =
-        await database.rawQuery('SELECT COUNT(*) AS c FROM repair_prices');
+    final res = await database.rawQuery('SELECT COUNT(*) AS c FROM repair_prices');
     return Sqflite.firstIntValue(res) ?? 0;
   }
 
@@ -180,6 +175,9 @@ class DatabaseHelper {
           'brand': item['brand'],
           'model': item['model'],
           'price': (item['price'] as num).toDouble(),
+          'price_budget': item['price_budget'] == null
+              ? null
+              : (item['price_budget'] as num).toDouble(),
         });
       }
       await batch.commit(noResult: true);
@@ -213,7 +211,7 @@ class DatabaseHelper {
     );
   }
 
-  Future<double?> getRepairPrice(
+  Future<Map<String, dynamic>?> getRepairPriceInfo(
     String category,
     String brand,
     String model,
@@ -226,6 +224,11 @@ class DatabaseHelper {
       limit: 1,
     );
     if (rows.isEmpty) return null;
-    return (rows.first['price'] as num).toDouble();
+    return {
+      'price': (rows.first['price'] as num).toDouble(),
+      'price_budget': rows.first['price_budget'] == null
+          ? null
+          : (rows.first['price_budget'] as num).toDouble(),
+    };
   }
 }
