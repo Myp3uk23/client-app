@@ -7,11 +7,11 @@ import 'package:file_picker/file_picker.dart';
 /// [{'brand': 'Apple', 'model': 'iPhone 13', 'price': 9500.0}, ...]
 Future<List<Map<String, dynamic>>> pickAndParsePriceFile() async {
   final result = await FilePicker.pickFiles(
-  type: FileType.custom,
-  allowedExtensions: ['xlsx', 'csv'],
-  withData: true,
-  allowMultiple: false, // добавьте эту строку
-);
+    type: FileType.custom,
+    allowedExtensions: ['xlsx', 'csv'],
+    withData: true,
+    allowMultiple: false,
+  );
   if (result == null || result.files.isEmpty) return [];
 
   final file = result.files.single;
@@ -114,8 +114,10 @@ List<Map<String, dynamic>> _parseCsv(List<int> bytes) {
   }
 
   for (var i = start; i < lines.length; i++) {
-    final cells =
-        lines[i].split(delimiter).map((e) => e.trim().replaceAll('"', '')).toList();
+    final cells = lines[i]
+        .split(delimiter)
+        .map((e) => e.trim().replaceAll('"', ''))
+        .toList();
     if (cells.length < 2) continue;
 
     String brand;
@@ -141,4 +143,4 @@ List<Map<String, dynamic>> _parseCsv(List<int> bytes) {
     }
   }
   return out;
-}
+}на
