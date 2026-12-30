@@ -63,7 +63,7 @@ class DatabaseHelper {
       )
     ''');
 
-    // Демо-данные (потом заменим на ваши из Excel)
+    // Демо-данные (заменятся при загрузке прайса)
     final seeds = [
       {'brand': 'Apple', 'model': 'iPhone 11', 'price': 4500.0},
       {'brand': 'Apple', 'model': 'iPhone 12', 'price': 7500.0},
@@ -155,5 +155,21 @@ class DatabaseHelper {
     );
     if (rows.isEmpty) return null;
     return (rows.first['price'] as num).toDouble();
+  }
+
+  Future<void> replaceDisplayPrices(List<Map<String, dynamic>> items) async {
+    final database = await db;
+    await database.transaction((txn) async {
+      await txn.delete('display_prices');
+      final batch = txn.batch();
+      for (final item in items) {
+        batch.insert('display_prices', {
+          'brand': item['brand'],
+          'model': item['model'],
+          'price': item['price'],
+        });
+      }
+      await batch.commit(noResult: true);
+    });
   }
 }
