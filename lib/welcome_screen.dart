@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'login_screen.dart';
+import 'repair_categories_screen.dart';
 
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
@@ -35,19 +36,38 @@ class WelcomeScreen extends StatelessWidget {
             const SizedBox(height: 8),
             const Text('Выберите действие:'),
             const SizedBox(height: 24),
-            _buildDevCard(
-              icon: Icons.phone_android,
-              title: 'Проверить телефон',
+            const Card(
+              child: ListTile(
+                enabled: false,
+                leading: Icon(Icons.phone_android),
+                title: Text('Проверить телефон'),
+                subtitle: Text('В разработке'),
+              ),
             ),
             const SizedBox(height: 12),
-            _buildDevCard(
-              icon: Icons.price_check,
-              title: 'Узнать стоимость ремонта',
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.price_check),
+                title: const Text('Узнать стоимость ремонта'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const RepairCategoriesScreen(),
+                    ),
+                  );
+                },
+              ),
             ),
             const SizedBox(height: 12),
-            _buildDevCard(
-              icon: Icons.build_circle_outlined,
-              title: 'Записаться на ремонт',
+            const Card(
+              child: ListTile(
+                enabled: false,
+                leading: Icon(Icons.build_circle_outlined),
+                title: Text('Записаться на ремонт'),
+                subtitle: Text('В разработке'),
+              ),
             ),
             const Spacer(),
             OutlinedButton.icon(
@@ -62,17 +82,6 @@ class WelcomeScreen extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildDevCard({required IconData icon, required String title}) {
-    return Card(
-      child: ListTile(
-        enabled: false,
-        leading: Icon(icon),
-        title: Text(title),
-        subtitle: const Text('В разработке'),
       ),
     );
   }
