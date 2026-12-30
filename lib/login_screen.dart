@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:ota_update/ota_update.dart';
 import 'db.dart';
 import 'home_screen.dart';
 import 'register_screen.dart';
@@ -15,10 +15,10 @@ class _LoginScreenState extends State<LoginScreen> {
   final _login = TextEditingController();
   final _password = TextEditingController();
   bool _loading = false;
+  bool _updating = false;
 
-  // ⚠️ Если репозиторий называется иначе (не client-app) —
-  // поменяйте имя в ссылке ниже.
-  static const _updateUrl =
+  // Прямая ссылка на последний APK в Releases
+  static const _apkUrl =
       'https://github.com/Myp3uk23/client-app/releases/latest/download/app-release.apk';
 
   Future<void> _submit() async {
@@ -42,10 +42,31 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Future<void> _openUpdate() async {
-    final uri = Uri.parse(_updateUrl);
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      _show('Не удалось открыть браузер');
+  Future<void> _checkUpdate() async {
+    if (_updating) return;
+    setState(() => _updating = true);
+
+    try {
+      final otaUpdate = OtaUpdate();
+      final stream = otaUpdate.execute(url: _apkUrl);
+
+      await for (final event in stream) {
+        if (event.status == OtaStatus.DOWNLOADING) {
+          // Идёт скачивание
+        } else if (event.status == OtaStatus.INSTALLING) {
+          _show('Запуск установки...');
+        } else if (event.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR) {
+          _show('Разрешите установку неизвестных приложений в настройках');
+        } else if (event.status == OtaStatus.DOWNLOAD_ERROR) {
+          _show('Ошибка скачивания обновления');
+        } else if (event.status == OtaStatus.ALREADY_RUNNING) {
+          _show('Обновление уже идёт');
+        }
+      }
+    } catch (e) {
+      _show('Ошибка обновления: $e');
+    } finally {
+      if (mounted) setState(() => _updating = false);
     }
   }
 
@@ -92,8 +113,14 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
             const SizedBox(height: 32),
             TextButton.icon(
-              onPressed: _openUpdate,
-              icon: const Icon(Icons.system_update),
+              onPressed: _updating ? null : _checkUpdate,
+              icon: _updating
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.system_update),
               label: const Text('Обновить приложение'),
             ),
           ],
