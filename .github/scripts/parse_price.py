@@ -46,7 +46,7 @@ BRANDS = [
 ]
 
 PREFIX_RE = re.compile(
-    r'^(дисплейный\s+модуль|дисплей|акб|аккумуляторная\s+батарея|аккумулятор|батарея)\b[\s,:\-]*(для\s+)?',
+    r'^(дисплейный\s+модуль|дисплей|экран|акб|аккумуляторная\s+батарея|аккумулятор|батарея)\b[\s,:\-]*(для\s+)?',
     re.IGNORECASE
 )
 CUT_RE = re.compile(
@@ -80,16 +80,20 @@ def extract_brand_model(name):
 
 def detect_category(name):
     low = name.lower()
-    if 'акб' in low or 'аккумулятор' in low or 'батарея' in low:
-        bad = ['плата', 'контроллер', 'bms', 'программатор', 'jcid', 'шлейф', 'разъем', 'клемм', 'ламп']
-        if any(w in low for w in bad):
-            return None
+    bad = [
+        'плат', 'контроллер', 'bms', 'программатор', 'jcid', 'шлейф',
+        'разъем', 'разъём', 'клемм', 'ламп', 'паяльн', 'стекл', 'пленк', 'плёнк',
+        'рамк', 'кнопк', 'скотч', 'инструмент', 'станция', 'анализатор'
+    ]
+    if any(w in low for w in bad):
+        return None
+
+    if 'акб' in low or 'аккумулятор' in low or 'батаре' in low:
         return 'battery'
-    if 'дисплей' in low or 'модуль' in low and ('экран' in low or 'amoled' in low or 'oled' in low):
-        bad = ['пленка', 'стекло', 'шлейф', 'разъем', 'кнопка', 'рамка', 'скотч']
-        if any(w in low for w in bad):
-            return None
+
+    if 'дисплей' in low or 'экран' in low or ('модуль' in low and ('amoled' in low or 'oled' in low or 'lcd' in low)):
         return 'display'
+
     return None
 
 
@@ -107,13 +111,13 @@ def find_price_file():
     return None
 
 
-def find_header(rows):
+def find_header(all_rows):
     name_col = None
     price_col = None
     header_row = None
 
-    for r_idx, row in enumerate(rows[:30]):
-        for c_idx, val in enumerate(row[:30]):
+    for r_idx, row in enumerate(all_rows[:40]):
+        for c_idx, val in enumerate(row[:40]):
             text = str(val or '').lower()
             if 'номенклатура' in text or 'наименование' in text:
                 name_col = c_idx + 1
@@ -122,8 +126,8 @@ def find_header(rows):
                 price_col = c_idx + 1
 
     if not price_col:
-        for r_idx, row in enumerate(rows[:30]):
-            for c_idx, val in enumerate(row[:30]):
+        for r_idx, row in enumerate(all_rows[:40]):
+            for c_idx, val in enumerate(row[:40]):
                 text = str(val or '').lower()
                 if 'рознич' in text and 'цен' in text:
                     price_col = c_idx + 1
@@ -131,10 +135,11 @@ def find_header(rows):
                         header_row = r_idx + 1
 
     return name_col, price_col, header_row
-
-
-def process_rows(all_rows):
+    def process_rows(all_rows):
+    print('Всего строк прочитано:', len(all_rows))
     name_col, price_col, header_row = find_header(all_rows)
+    print('Шапка: name_col =', name_col, ', price_col =', price_col, ', header_row =', header_row)
+
     if not price_col or not header_row:
         return []
 
@@ -142,6 +147,9 @@ def process_rows(all_rows):
         name_col = max(1, price_col - 5)
 
     best = {}
+    accepted_samples = []
+    rejected_samples = []
+
     for row in all_rows[header_row:]:
         name_val = row[name_col - 1] if name_col - 1 < len(row) else None
 
@@ -163,6 +171,8 @@ def process_rows(all_rows):
         name = name_val.strip()
         category = detect_category(name)
         if not category:
+            if len(rejected_samples) < 5 and ('диспл' in name.lower() or 'акб' in name.lower() or 'аккум' in name.lower()):
+                rejected_samples.append(name[:80])
             continue
 
         brand, model = extract_brand_model(name)
@@ -170,6 +180,9 @@ def process_rows(all_rows):
             continue
 
         key = (category, brand.lower(), model.lower())
+        if len(accepted_samples) < 5:
+            accepted_samples.append(f'{category} | {brand} | {model} | {price}')
+
         if key not in best or price < best[key]['price']:
             best[key] = {
                 'category': category,
@@ -178,6 +191,8 @@ def process_rows(all_rows):
                 'price': round(price, 2),
             }
 
+    print('Примеры отсеянных (с ключевыми словами):', rejected_samples)
+    print('Примеры принятых:', accepted_samples)
     return list(best.values())
 
 
@@ -207,46 +222,47 @@ def write_json(items, version):
     print('Записано позиций:', len(items))
 
 
+def demo_items():
+    return [
+        {'category': 'display', 'brand': 'Apple', 'model': 'iPhone 11', 'price': 4500.0},
+        {'category': 'display', 'brand': 'Apple', 'model': 'iPhone 12', 'price': 7500.0},
+        {'category': 'display', 'brand': 'Apple', 'model': 'iPhone 13', 'price': 9500.0},
+        {'category': 'battery', 'brand': 'Apple', 'model': 'iPhone 11', 'price': 1200.0},
+        {'category': 'battery', 'brand': 'Samsung', 'model': 'Galaxy A52', 'price': 1500.0},
+    ]
+
+
 def main():
     version = os.environ.get('PRICE_VERSION') or datetime.utcnow().strftime('%Y%m%d%H%M%S')
     path = find_price_file()
 
     if not path:
         print('Excel-файл не найден, использую демо-прайс')
-        demo = [
-            {'category': 'display', 'brand': 'Apple', 'model': 'iPhone 11', 'price': 4500.0},
-            {'category': 'display', 'brand': 'Apple', 'model': 'iPhone 12', 'price': 7500.0},
-            {'category': 'display', 'brand': 'Apple', 'model': 'iPhone 13', 'price': 9500.0},
-            {'category': 'battery', 'brand': 'Apple', 'model': 'iPhone 11', 'price': 1200.0},
-            {'category': 'battery', 'brand': 'Samsung', 'model': 'Galaxy A52', 'price': 1500.0},
-        ]
-        write_json(demo, version)
+        write_json(demo_items(), version)
         return
 
     print('Парсим файл:', path)
-
-    if path.lower().endswith('.xls'):
-        items = parse_xls(path)
-    else:
-        items = parse_xlsx(path)
+    with open(path, 'rb') as f:
+        head = f.read(8)
+    print('Первые байты файла:', head)
+    try:
+        if path.lower().endswith('.xls'):
+            items = parse_xls(path)
+        else:
+            items = parse_xlsx(path)
+    except Exception as e:
+        print('Ошибка чтения файла:', repr(e))
+        items = []
 
     print('Найдено позиций после фильтра:', len(items))
 
     if not items:
         print('Подходящих позиций не найдено, оставляю демо-прайс')
-        demo = [
-            {'category': 'display', 'brand': 'Apple', 'model': 'iPhone 11', 'price': 4500.0},
-            {'category': 'display', 'brand': 'Apple', 'model': 'iPhone 12', 'price': 7500.0},
-            {'category': 'display', 'brand': 'Apple', 'model': 'iPhone 13', 'price': 9500.0},
-            {'category': 'battery', 'brand': 'Apple', 'model': 'iPhone 11', 'price': 1200.0},
-            {'category': 'battery', 'brand': 'Samsung', 'model': 'Galaxy A52', 'price': 1500.0},
-        ]
-        write_json(demo, version)
+        write_json(demo_items(), version)
         return
 
     items.sort(key=lambda x: (x['category'], x['brand'].lower(), x['model'].lower()))
     write_json(items, version)
 
 
-if __name__ == '__main__':
-    main()
+main()
