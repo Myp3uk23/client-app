@@ -1,9 +1,7 @@
 import 'db.dart';
 
 /// Посредник между экранами и данными.
-/// Сейчас работает с локальной базой.
-/// Когда появится сервер — перепишем только этот файл,
-/// а все экраны останутся как есть.
+/// Когда появится сервер — перепишем только этот файл.
 class Repository {
   static final Repository instance = Repository._();
   Repository._();
@@ -32,5 +30,19 @@ class Repository {
 
   Future<int> deleteService(int id) {
     return _db.deleteService(id);
+  }
+
+  // ---------- Цены дисплеев ----------
+
+  Future<List<String>> getDisplayBrands() {
+    return _db.getDisplayBrands();
+  }
+
+  Future<List<Map<String, dynamic>>> getDisplayModels(String brand) {
+    return _db.getDisplayModels(brand);
+  }
+
+  Future<double?> getDisplayPrice(String brand, String model) {
+    return _db.getDisplayPrice(brand, model);
   }
 }
