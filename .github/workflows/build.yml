@@ -41,8 +41,8 @@ jobs:
       - name: Патч AndroidManifest для OTA
         run: python3 .github/scripts/patch_manifest.py
 
-      - name: Установить openpyxl
-        run: pip install openpyxl
+      - name: Установить openpyxl и xlrd
+  run: pip install openpyxl xlrd
 
       - name: Спарсить прайс Excel в assets/prices.json
         env:
