@@ -3,69 +3,64 @@ import os
 def patch_kts(p):
     with open(p, 'r', encoding='utf-8') as f:
         s = f.read()
-    
-    # 1. Подпись (как было)
-    if 'create("release")' not in s:
-        block = '''
-val keystoreProperties = java.util.Properties()
+
+    # 1. Импорты в самое начало файла
+    if 'import java.util.Properties' not in s:
+        s = 'import java.util.Properties\nimport java.io.FileInputStream\n\n' + s
+
+    # 2. Чтение key.properties перед блоком android {
+    if 'val keystoreProperties' not in s:
+        ks_block = '''val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
-signingConfigs {
-    create("release") {
-        keyAlias = keystoreProperties["keyAlias"] as String
-        keyPassword = keystoreProperties["keyPassword"] as String
-        storeFile = file(keystoreProperties["storeFile"] as String)
-        storePassword = keystoreProperties["storePassword"] as String
-    }
-}
 '''
-        s = s.replace('buildTypes {', block + '\n    buildTypes {', 1)
+        s = s.replace('android {', ks_block + 'android {', 1)
+
+    # 3. Блок signingConfigs внутри android {
+    if 'signingConfigs {' not in s:
+        signing_block = '''    signingConfigs {
+        create("release") {
+            keyAlias = keystoreProperties["keyAlias"] as String
+            keyPassword = keystoreProperties["keyPassword"] as String
+            storeFile = file(keystoreProperties["storeFile"] as String)
+            storePassword = keystoreProperties["storePassword"] as String
+        }
+    }
+
+'''
+        s = s.replace('android {', 'android {\n' + signing_block, 1)
+
+    # 4. Подпись release вместо debug
     s = s.replace('signingConfig = signingConfigs.getByName("debug")',
                   'signingConfig = signingConfigs.getByName("release")')
 
-    # 2. Desugaring: добавляем compileOptions, если его нет
-    if 'compileOptions {' not in s:
-        # Вставляем блок compileOptions внутрь блока android { ... }
-        # Ищем "android {" и добавляем после него
-        s = s.replace('android {', '''android {
-    compileOptions {
-        isCoreLibraryDesugaringEnabled = true
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
-    }
-    kotlinOptions {
-        jvmTarget = "1.8"
-    }
-''', 1)
-    else:
-        # Если compileOptions уже есть, просто добавляем внутрь
-        if 'isCoreLibraryDesugaringEnabled' not in s:
-            s = s.replace('compileOptions {', '''compileOptions {
-        isCoreLibraryDesugaringEnabled = true''', 1)
-        if 'jvmTarget' not in s:
-            s = s.replace('compileOptions {', '''compileOptions {
-        isCoreLibraryDesugaringEnabled = true
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
-    }
-    kotlinOptions {
-        jvmTarget = "1.8"''', 1)
-    
-    # 3. Добавляем зависимость desugar_jdk_libs
+    # 5. Desugaring: включаем флаг в compileOptions
+    if 'isCoreLibraryDesugaringEnabled' not in s:
+        if 'compileOptions {' in s:
+            s = s.replace('compileOptions {',
+                          'compileOptions {\n            isCoreLibraryDesugaringEnabled = true', 1)
+        else:
+            s = s.replace('android {',
+                          'android {\n    compileOptions {\n        isCoreLibraryDesugaringEnabled = true\n    }', 1)
+
+    # 6. Зависимость desugar_jdk_libs
     if 'coreLibraryDesugaring' not in s:
-        s = s.replace('dependencies {', '''dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")''', 1)
-    
+        dep = '\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n'
+        if 'dependencies {' in s:
+            s = s.replace('dependencies {', 'dependencies {' + dep, 1)
+        else:
+            s = s + '\ndependencies {' + dep + '}\n'
+
     with open(p, 'w', encoding='utf-8') as f:
         f.write(s)
 
 def patch_groovy(p):
     with open(p, 'r', encoding='utf-8') as f:
         s = f.read()
-    
+
     if 'signingConfigs {' not in s:
         block = '''
 def keystoreProperties = new Properties()
@@ -84,26 +79,25 @@ signingConfigs {
 }
 '''
         s = s.replace('buildTypes {', block + '\n    buildTypes {', 1)
+
     s = s.replace('signingConfig signingConfigs.debug',
                   'signingConfig signingConfigs.release')
-    
+
     if 'coreLibraryDesugaringEnabled' not in s:
         if 'compileOptions {' in s:
-            s = s.replace('compileOptions {', '''compileOptions {
-        coreLibraryDesugaringEnabled true''', 1)
+            s = s.replace('compileOptions {',
+                          'compileOptions {\n        coreLibraryDesugaringEnabled true', 1)
         else:
-            s = s.replace('android {', '''android {
-    compileOptions {
-        coreLibraryDesugaringEnabled true
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
-    }
-''', 1)
-    
+            s = s.replace('android {',
+                          'android {\n    compileOptions {\n        coreLibraryDesugaringEnabled true\n    }', 1)
+
     if 'coreLibraryDesugaring' not in s:
-        s = s.replace('dependencies {', '''dependencies {
-    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4' ''', 1)
-    
+        dep = "\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n"
+        if 'dependencies {' in s:
+            s = s.replace('dependencies {', 'dependencies {' + dep, 1)
+        else:
+            s = s + '\ndependencies {' + dep + '}\n'
+
     with open(p, 'w', encoding='utf-8') as f:
         f.write(s)
 
