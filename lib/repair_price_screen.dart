@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'repository.dart';
 
@@ -17,6 +18,7 @@ class RepairPriceScreen extends StatefulWidget {
 
 class _RepairPriceScreenState extends State<RepairPriceScreen> {
   static const double _laborCost = 1500.0;
+  static const double _minDisplayTotal = 2800.0;
 
   final _repo = Repository.instance;
 
@@ -83,7 +85,15 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final total = _partPrice != null ? _partPrice! + _laborCost : null;
+    double? total;
+    if (_partPrice != null) {
+      final base = _partPrice! + _laborCost;
+      if (widget.category == 'display') {
+        total = math.max(base, _minDisplayTotal);
+      } else {
+        total = base;
+      }
+    }
 
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
@@ -93,9 +103,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
             ? const Center(child: CircularProgressIndicator())
             : _brands.isEmpty
                 ? const Center(
-                    child: Text(
-                      'Прайс пока не загружен. Загрузите Excel на GitHub.',
-                    ),
+                    child: Text('Прайс пока не загружен. Загрузите Excel на GitHub.'),
                   )
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -108,12 +116,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                           border: OutlineInputBorder(),
                         ),
                         items: _brands
-                            .map(
-                              (b) => DropdownMenuItem(
-                                value: b,
-                                child: Text(b),
-                              ),
-                            )
+                            .map((b) => DropdownMenuItem(value: b, child: Text(b)))
                             .toList(),
                         onChanged: _onBrandChanged,
                       ),
@@ -127,17 +130,15 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                           border: OutlineInputBorder(),
                         ),
                         items: _models
-                            .map(
-                              (m) => DropdownMenuItem(
-                                value: m['id'].toString(),
-                                child: Text(m['model'] as String),
-                              ),
-                            )
+                            .map((m) => DropdownMenuItem(
+                                  value: m['id'].toString(),
+                                  child: Text(m['model'] as String),
+                                ))
                             .toList(),
                         onChanged: _models.isEmpty ? null : _onModelChanged,
                       ),
                       const SizedBox(height: 24),
-                      if (_selectedModel != null && _partPrice != null) ...[
+                      if (_selectedModel != null && total != null) ...[
                         Card(
                           child: Padding(
                             padding: const EdgeInsets.all(16),
@@ -163,7 +164,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       ),
                                     ),
                                     Text(
-                                      _fmt(total!),
+                                      _fmt(total),
                                       style: const TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 18,
