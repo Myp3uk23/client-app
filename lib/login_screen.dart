@@ -1,116 +1,4 @@
-import 'dart:convert';
-import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:ota_update/ota_update.dart';
-import 'package:package_info_plus/package_info_plus.dart';
-import 'db.dart';
-import 'home_screen.dart';
-import 'register_screen.dart';
-
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
-
-  @override
-  State<LoginScreen> createState() => _LoginScreenState();
-}
-
-class _LoginScreenState extends State<LoginScreen> {
-  final _login = TextEditingController();
-  final _password = TextEditingController();
-  bool _loading = false;
-  bool _updating = false;
-
-  static const _apkUrl =
-      'https://github.com/Myp3uk23/client-app/releases/latest/download/app-release.apk';
-  static const _releaseApiUrl =
-      'https://api.github.com/repos/Myp3uk23/client-app/releases/latest';
-
-  Future<void> _submit() async {
-    if (_login.text.trim().isEmpty || _password.text.isEmpty) {
-      _show('Заполните все поля');
-      return;
-    }
-    setState(() => _loading = true);
-    final user = await DatabaseHelper.instance
-        .loginUser(_login.text.trim(), _password.text);
-    setState(() => _loading = false);
-
-    if (user == null) {
-      _show('Неверный логин или пароль');
-      return;
-    }
-    if (!mounted) return;
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (_) => HomeScreen(user: user)),
-    );
-  }
-
-  bool _isNewerVersion(String latest, String current) {
-    final l = latest.split('.').map((e) => int.tryParse(e) ?? 0).toList();
-    final c = current.split('.').map((e) => int.tryParse(e) ?? 0).toList();
-    for (var i = 0; i < l.length && i < c.length; i++) {
-      if (l[i] != c[i]) return l[i] > c[i];
-    }
-    return l.length > c.length;
-  }
-
-  Future<void> _checkUpdate() async {
-    if (_updating) return;
-    setState(() => _updating = true);
-
-    try {
-      final packageInfo = await PackageInfo.fromPlatform();
-      final currentVersion = packageInfo.version;
-
-      final response = await http.get(
-        Uri.parse(_releaseApiUrl),
-        headers: {'Accept': 'application/vnd.github+json'},
-      ).timeout(const Duration(seconds: 15));
-
-      if (response.statusCode != 200) {
-        _show('Не удалось проверить обновления');
-        return;
-      }
-
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-      final tag = (data['tag_name'] ?? '').toString();
-      final latestVersion = tag.startsWith('v') ? tag.substring(1) : tag;
-
-      if (latestVersion.isEmpty ||
-          !_isNewerVersion(latestVersion, currentVersion)) {
-        _show('У вас актуальная версия ($currentVersion)');
-        return;
-      }
-
-      final otaUpdate = OtaUpdate();
-      final stream = otaUpdate.execute(_apkUrl);
-
-      await for (final event in stream) {
-        if (event.status == OtaStatus.DOWNLOADING) {
-          // Идёт скачивание
-        } else if (event.status == OtaStatus.INSTALLING) {
-          _show('Запуск установки...');
-        } else if (event.status == OtaStatus.PERMISSION_NOT_GRANTED_ERROR) {
-          _show('Разрешите установку неизвестных приложений в настройках');
-        } else if (event.status == OtaStatus.DOWNLOAD_ERROR) {
-          _show('Ошибка скачивания обновления');
-        } else if (event.status == OtaStatus.ALREADY_RUNNING_ERROR) {
-          _show('Обновление уже идёт');
-        } else if (event.status == OtaStatus.INSTALLATION_ERROR) {
-          _show('Ошибка установки обновления');
-        } else if (event.status == OtaStatus.INTERNAL_ERROR) {
-          _show('Внутренняя ошибка обновления');
-        }
-      }
-    } catch (e) {
-      _show('Ошибка обновления: $e');
-    } finally {
-      if (mounted) setState(() => _updating = false);
-    }
-  }
-
-  void _show(String text) {
+void _show(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
@@ -161,8 +49,20 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.system_update),
-              label: const Text('Обновить приложение'),
+              label: Text(
+                _updating
+                    ? (_downloadProgress != null
+                        ? 'Скачивание $_downloadProgress%'
+                        : 'Проверка...')
+                    : 'Обновить приложение',
+              ),
             ),
+            if (_updating && _downloadProgress != null) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: _downloadProgress! / 100),
+              const SizedBox(height: 4),
+              Text('Загрузка: $_downloadProgress%'),
+            ],
           ],
         ),
       ),
