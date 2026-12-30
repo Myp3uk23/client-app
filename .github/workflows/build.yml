@@ -27,23 +27,21 @@ jobs:
           mv lib_backup lib
           mv pubspec.yaml.bak pubspec.yaml
 
-      - name: Patch AndroidManifest for url_launcher
+      - name: Восстановить keystore из секретов
         run: |
-          python3 - <<'PY'
-          p = 'android/app/src/main/AndroidManifest.xml'
-          with open(p, 'r', encoding='utf-8') as f:
-              s = f.read()
-          if '<queries>' not in s:
-              s = s.replace('</manifest>', '''    <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="https" />
-        </intent>
-    </queries>
-</manifest>''')
-              with open(p, 'w', encoding='utf-8') as f:
-                  f.write(s)
-          PY
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/app/upload-keystore.jks
+          cat > android/key.properties <<EOF
+          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
+          keyPassword=${{ secrets.KEY_PASSWORD }}
+          keyAlias=${{ secrets.KEY_ALIAS }}
+          storeFile=upload-keystore.jks
+          EOF
+
+      - name: Патч build.gradle для подписи
+        run: python3 .github/scripts/patch_build.py
+
+      - name: Патч AndroidManifest и file_paths для самообновления
+        run: python3 .github/scripts/patch_manifest.py
 
       - run: flutter pub get
       - run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
