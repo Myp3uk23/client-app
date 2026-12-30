@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'login_screen.dart';
+import 'welcome_screen.dart';
 import 'services_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -16,9 +16,10 @@ class HomeScreen extends StatelessWidget {
             tooltip: 'Выйти',
             icon: const Icon(Icons.logout),
             onPressed: () {
-              Navigator.pushReplacement(
+              Navigator.pushAndRemoveUntil(
                 context,
-                MaterialPageRoute(builder: (_) => const LoginScreen()),
+                MaterialPageRoute(builder: (_) => const WelcomeScreen()),
+                (route) => false,
               );
             },
           ),
@@ -29,8 +30,10 @@ class HomeScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Вы вошли как: ${user['login']}',
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            Text(
+              'Вы вошли как: ${user['login']}',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 4),
             Text('Телефон: ${user['phone']}'),
             const SizedBox(height: 4),
