@@ -1,7 +1,44 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V4 ===');
+console.log('=== PARSER V5 ===');
+
+const CP1252 = {
+  0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
+  0x2020: 0x86, 0x2021: 0x87, 0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A,
+  0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92,
+  0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97,
+  0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A, 0x203A: 0x9B, 0x0153: 0x9C,
+  0x017E: 0x9E, 0x0178: 0x9F
+};
+
+function fixText(s) {
+  if (typeof s !== 'string') return s;
+  if (!/[^\x00-\x7F]/.test(s)) return s;
+
+  const bytes = [];
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code <= 255) {
+      bytes.push(code);
+    } else if (CP1252[code] !== undefined) {
+      bytes.push(CP1252[code]);
+    } else {
+      return s;
+    }
+  }
+
+  const buf = Buffer.from(bytes);
+  const utf8 = buf.toString('utf8');
+  if (!utf8.includes('\uFFFD') && /[а-яА-ЯёЁ]/.test(utf8)) return utf8;
+
+  try {
+    const cp = new TextDecoder('windows-1251').decode(buf);
+    if (/[а-яА-ЯёЁ]/.test(cp)) return cp;
+  } catch (e) {}
+
+  return s;
+}
 
 const files = fs.readdirSync('.');
 const file = files.find(f => /\.(xls|xlsx)$/i.test(f) && !f.startsWith('~$') && !f.startsWith('.'));
@@ -20,7 +57,7 @@ let priceCol = -1;
 for (let r = 0; r < Math.min(25, rows.length); r++) {
   const row = rows[r] || [];
   for (let c = 0; c < row.length; c++) {
-    const s = String(row[c] || '').toLowerCase();
+    const s = fixText(String(row[c] || '')).toLowerCase();
     if (s.includes('оптов')) {
       priceCol = c;
       console.log('OPT COL:', c, 'ROW:', r);
@@ -31,7 +68,7 @@ if (priceCol < 0) {
   for (let r = 0; r < Math.min(25, rows.length); r++) {
     const row = rows[r] || [];
     for (let c = 0; c < row.length; c++) {
-      const s = String(row[c] || '').toLowerCase();
+      const s = fixText(String(row[c] || '')).toLowerCase();
       if (s.includes('рознич')) {
         priceCol = c;
         console.log('RETAIL COL:', c, 'ROW:', r);
@@ -69,20 +106,32 @@ const BAD = [
   'кнопк', 'скотч', 'инструмент', 'станция', 'анализатор', 'ламп', 'корпус', 'крышк'
 ];
 
-function parseName(name) {
+function parseName(rawName) {
+  const name = fixText(rawName).trim();
   const low = name.toLowerCase();
   if (BAD.some(w => low.includes(w))) return null;
 
   let cat = null;
   if (low.includes('акб') || low.includes('аккумулятор') || low.includes('батаре')) {
     cat = 'battery';
-  } else if (low.includes('дисплей') || low.includes('экран') || (low.includes('модуль') && (low.includes('amoled') || low.includes('oled') || low.includes('lcd')))) {
+  } else if (
+    low.includes('дисплей') ||
+    low.includes('экран') ||
+    (low.includes('модуль') && (low.includes('amoled') || low.includes('oled') || low.includes('lcd')))
+  ) {
     cat = 'display';
   }
   if (!cat) return null;
 
-  let text = name.trim().replace(/^\d\d-\d+\s*/, '').replace(/^(дисплейный\s+модуль|дисплей|экран|акб|аккумуляторная\s+батарея|аккумулятор|батарея)\b[\s,:\-]*(для\s+)?/i, '').trim();
-  let brand = 'Другие';
+  let text = name
+    .replace(/^\d\d-\d+\s*/, '')
+    .replace(/^(дисплейный\s+модуль|дисплей|экран|акб|аккумуляторная\s+батарея|аккумулятор|батарея)\b[\s,:\-]*(для\s+)?/i, '')
+    .trim();
+
+  // Убираем всё в скобках и хвост после закрывающей скобки (там обычно заметки/кодировка)
+  text = text.replace(/\([^)]*\)/g, ' ').replace(/\).*$/, ' ').trim();
+
+  let brand = fixText('Другие');
   let model = text;
 
   for (const [alias, b] of BRANDS) {
@@ -97,9 +146,13 @@ function parseName(name) {
     }
   }
 
-  model = model.replace(/\([^)]*\)/g, ' ').split('+')[0].split(',')[0];
-  model = model.replace(/\b(amoled|oled|lcd|tft|inc|incell|ориг\w*|копия|сервис\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт)\b/gi, ' ');
-  model = model.replace(/\s+/g, ' ').trim();
+  model = model
+    .split('+')[0]
+    .split(',')[0]
+    .replace(/\b(amoled|oled|lcd|tft|inc|incell|ориг\w*|копия|сервис\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
   if (!model) model = 'Без модели';
 
   return { category: cat, brand, model: model.slice(0, 80) };
@@ -119,7 +172,7 @@ for (let r = 0; r < rows.length; r++) {
   for (let c = 0; c < priceCol && c < row.length; c++) {
     const v = row[c];
     if (typeof v === 'string') {
-      const t = v.trim();
+      const t = fixText(v.trim());
       if (t.length > name.length && !/^\d[\d\-\s]+$/.test(t)) {
         name = t;
       }
@@ -130,7 +183,9 @@ for (let r = 0; r < rows.length; r++) {
   const parsed = parseName(name);
   if (!parsed) continue;
 
-  if (samples.length < 15) samples.push(parsed.category + ' | ' + parsed.brand + ' | ' + parsed.model + ' | ' + price);
+  if (samples.length < 15) {
+    samples.push(parsed.category + ' | ' + parsed.brand + ' | ' + parsed.model + ' | ' + price);
+  }
 
   const key = parsed.category + '|' + parsed.brand.toLowerCase() + '|' + parsed.model.toLowerCase();
   if (!map.has(key) || price < map.get(key).price) {
@@ -152,5 +207,9 @@ if (items.length === 0) {
 }
 
 fs.mkdirSync('assets', { recursive: true });
-fs.writeFileSync('assets/prices.json', JSON.stringify({ version: process.env.PRICE_VERSION || String(Date.now()), items }, null, 2));
+fs.writeFileSync(
+  'assets/prices.json',
+  JSON.stringify({ version: process.env.PRICE_VERSION || String(Date.now()), items }, null, 2),
+  'utf8'
+);
 console.log('SAVED TO assets/prices.json');
