@@ -15,7 +15,8 @@ dependencies:
   ota_update: ^7.1.0
   http: ^1.2.0
   package_info_plus: ^8.0.0
-  file_picker: ^8.1.2
+
+  file_picker: ^11.0.2
   excel: ^4.0.6
 
 flutter:
