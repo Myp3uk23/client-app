@@ -48,7 +48,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
     try {
       final otaUpdate = OtaUpdate();
-      final stream = otaUpdate.execute(url: _apkUrl);
+      // В ota_update 7.1.0 url — позиционный аргумент
+      final stream = otaUpdate.execute(_apkUrl);
 
       await for (final event in stream) {
         if (event.status == OtaStatus.DOWNLOADING) {
@@ -59,8 +60,12 @@ class _LoginScreenState extends State<LoginScreen> {
           _show('Разрешите установку неизвестных приложений в настройках');
         } else if (event.status == OtaStatus.DOWNLOAD_ERROR) {
           _show('Ошибка скачивания обновления');
-        } else if (event.status == OtaStatus.ALREADY_RUNNING) {
+        } else if (event.status == OtaStatus.ALREADY_RUNNING_ERROR) {
           _show('Обновление уже идёт');
+        } else if (event.status == OtaStatus.INSTALLATION_ERROR) {
+          _show('Ошибка установки обновления');
+        } else if (event.status == OtaStatus.INTERNAL_ERROR) {
+          _show('Внутренняя ошибка обновления');
         }
       }
     } catch (e) {
