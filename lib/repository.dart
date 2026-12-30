@@ -45,4 +45,8 @@ class Repository {
   Future<double?> getDisplayPrice(String brand, String model) {
     return _db.getDisplayPrice(brand, model);
   }
+
+  Future<void> replaceDisplayPrices(List<Map<String, dynamic>> items) {
+    return _db.replaceDisplayPrices(items);
+  }
 }
