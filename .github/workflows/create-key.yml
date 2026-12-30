@@ -1,6 +1,7 @@
 name: Create Keystore
 
 on:
+  push:
   workflow_dispatch:
 
 jobs:
