@@ -6,7 +6,7 @@ import 'welcome_screen.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await DatabaseHelper.instance.db;
-  await Repository.instance.syncBundledPrices();
+  await Repository.instance.syncPrices();
   runApp(const MyApp());
 }
 
