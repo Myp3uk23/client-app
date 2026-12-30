@@ -1,16 +1,16 @@
 import 'dart:convert';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:http/http.dart' as http;
 import 'db.dart';
 
-/// Посредник между экранами и данными.
-/// При переезде на сервер меняем реализацию только здесь.
 class Repository {
   static final Repository instance = Repository._();
   Repository._();
 
   final _db = DatabaseHelper.instance;
 
-  // ---------- Пользователи ----------
+  static const _pricesUrl =
+      'https://github.com/Myp3uk23/client-app/releases/latest/download/prices.json';
 
   Future<int?> register(String login, String password, String phone) {
     return _db.registerUser(login, password, phone);
@@ -19,8 +19,6 @@ class Repository {
   Future<Map<String, dynamic>?> login(String login, String password) {
     return _db.loginUser(login, password);
   }
-
-  // ---------- Услуги ----------
 
   Future<List<Map<String, dynamic>>> getServices() {
     return _db.getServices();
@@ -34,31 +32,44 @@ class Repository {
     return _db.deleteService(id);
   }
 
-  // ---------- Прайс ремонта ----------
+  Future<void> syncPrices({bool force = false}) async {
+    try {
+      final response = await http.get(Uri.parse(_pricesUrl))
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode == 200) {
+        final ok = await _applyPricesJson(response.body, force: force);
+        if (ok) return;
+      }
+    } catch (_) {}
 
-  /// Загружает прайс из assets/prices.json, если версия изменилась.
+    await syncBundledPrices(force: force);
+  }
+
   Future<void> syncBundledPrices({bool force = false}) async {
     try {
       final raw = await rootBundle.loadString('assets/prices.json');
-      final data = jsonDecode(raw) as Map<String, dynamic>;
-      final version = (data['version'] ?? '').toString();
-      final currentVersion = await _db.getMeta('prices_version');
-      final count = await _db.getRepairPricesCount();
+      await _applyPricesJson(raw, force: force);
+    } catch (_) {}
+  }
 
-      if (!force && currentVersion == version && count > 0) {
-        return;
-      }
+  Future<bool> _applyPricesJson(String raw, {bool force = false}) async {
+    final data = jsonDecode(raw) as Map<String, dynamic>;
+    final version = (data['version'] ?? '').toString();
+    final currentVersion = await _db.getMeta('prices_version');
+    final count = await _db.getRepairPricesCount();
 
-      final items = ((data['items'] ?? []) as List)
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-      if (items.isEmpty) return;
-
-      await _db.replaceRepairPrices(items, version);
-    } catch (_) {
-      // Если asset недоступен — работаем с тем, что уже есть в базе
+    if (!force && currentVersion == version && count > 0) {
+      return true;
     }
+
+    final items = ((data['items'] ?? []) as List)
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    if (items.isEmpty) return false;
+
+    await _db.replaceRepairPrices(items, version);
+    return true;
   }
 
   Future<List<String>> getRepairBrands(String category) {
