@@ -1,7 +1,7 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V5 ===');
+console.log('=== PARSER V6 ===');
 
 const CP1252 = {
   0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
@@ -12,32 +12,41 @@ const CP1252 = {
   0x017E: 0x9E, 0x0178: 0x9F
 };
 
-function fixText(s) {
-  if (typeof s !== 'string') return s;
-  if (!/[^\x00-\x7F]/.test(s)) return s;
-
+function tryDecodeMojibake(s) {
   const bytes = [];
-  for (let i = 0; i < s.length; i++) {
-    const code = s.charCodeAt(i);
+  for (const ch of s) {
+    const code = ch.codePointAt(0);
     if (code <= 255) {
       bytes.push(code);
     } else if (CP1252[code] !== undefined) {
       bytes.push(CP1252[code]);
     } else {
-      return s;
+      return null;
     }
   }
-
   const buf = Buffer.from(bytes);
   const utf8 = buf.toString('utf8');
   if (!utf8.includes('\uFFFD') && /[а-яА-ЯёЁ]/.test(utf8)) return utf8;
-
   try {
     const cp = new TextDecoder('windows-1251').decode(buf);
     if (/[а-яА-ЯёЁ]/.test(cp)) return cp;
   } catch (e) {}
+  return null;
+}
 
-  return s;
+function fixText(s) {
+  if (typeof s !== 'string' || !s) return s;
+  let cur = s;
+  for (let i = 0; i < 2; i++) {
+    const d = tryDecodeMojibake(cur);
+    if (d && d !== cur) cur = d;
+    else break;
+  }
+  cur = cur.replace(/[\u00A0-\u00FF\u0152-\u0178\u2013-\u203A\u20AC\u2122]{3,}/g, (m) => {
+    const d = tryDecodeMojibake(m);
+    return d && /[а-яА-ЯёЁ]/.test(d) ? d : m;
+  });
+  return cur;
 }
 
 const files = fs.readdirSync('.');
@@ -97,41 +106,80 @@ const BRANDS = [
   ['Realme', 'Realme'], ['OPPO', 'OPPO'], ['Vivo', 'Vivo'],
   ['OnePlus', 'OnePlus'], ['Google Pixel', 'Google'], ['Pixel', 'Google'],
   ['Tecno', 'Tecno'], ['Infinix', 'Infinix'], ['Nokia', 'Nokia'],
-  ['Motorola', 'Motorola'], ['Sony', 'Sony'], ['Meizu', 'Meizu']
+  ['Motorola', 'Motorola'], ['Sony', 'Sony'], ['Meizu', 'Meizu'],
+  ['ZTE', 'ZTE'], ['Nothing', 'Nothing']
 ];
 
-const BAD = [
+const BAD_COMMON = [
   'плат', 'контроллер', 'bms', 'программатор', 'jcid', 'шлейф',
   'разъем', 'разъём', 'клемм', 'паяльн', 'стекл', 'пленк', 'плёнк',
-  'кнопк', 'скотч', 'инструмент', 'станция', 'анализатор', 'ламп', 'корпус', 'крышк'
+  'кнопк', 'скотч', 'инструмент', 'станция', 'анализатор', 'ламп',
+  'корпус', 'крышк', 'камер', 'динамик', 'speaker', 'buzzer', 'микрофон',
+  'вибро', 'повербанк', 'павербанк', 'power bank', 'сзу', 'азу',
+  'зарядн', 'блок питания', 'кабель', 'шнур', 'гарнитур', 'наушник',
+  'bluetooth', 'колонк', 'часы', 'браслет', 'робот', 'пылесос',
+  'ноутбук', 'самокат', 'чехол', 'держател', 'монопод', 'селфи'
 ];
+
+const BAD_BATTERY = [
+  'aa', 'aaa', '18650', '21700', 'крон', 'крона', 'пальчиков',
+  'мизинчиков', 'varcore', 'gp 1000', 'робот', 'пылесос'
+];
+
+function detectCategory(low) {
+  if (BAD_COMMON.some(w => low.includes(w))) return null;
+
+  if (low.includes('акб') || low.includes('аккумулятор') || low.includes('аккумуляторная батарея')) {
+    if (BAD_BATTERY.some(w => low.includes(w))) return null;
+    return 'battery';
+  }
+
+  if (low.includes('дисплей')) return 'display';
+  if (low.includes('модуль') && (low.includes('amoled') || low.includes('oled') || low.includes('lcd'))) {
+    return 'display';
+  }
+
+  return null;
+}
+
+function detectQuality(rawName) {
+  const low = rawName.toLowerCase();
+  const isOrig = /ориг|original|сервис|с донора|донор|100%\s*or|\bor\b/i.test(rawName);
+  if (isOrig) return 'original';
+
+  const isBudget = /incell|\binc\b|tft|lcd|копия|копи|реплик|аналог|эконом|неориг|oled|amoled/i.test(low);
+  if (isBudget) return 'budget';
+
+  return 'unknown';
+}
+
+function cleanModel(raw) {
+  return raw
+    .split('+')[0]
+    .split(',')[0]
+    .replace(/\b(amoled|oled|lcd|tft|incell|\binc\b|ориг\w*|копия|копи|реплик\w*|аналог\w*|сервис\w*|съемн\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт|100%\s*or|100%|\bor\b)\b/gi, ' ')
+    .replace(/\s*\/\s*/g, ' / ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function parseName(rawName) {
   const name = fixText(rawName).trim();
   const low = name.toLowerCase();
-  if (BAD.some(w => low.includes(w))) return null;
 
-  let cat = null;
-  if (low.includes('акб') || low.includes('аккумулятор') || low.includes('батаре')) {
-    cat = 'battery';
-  } else if (
-    low.includes('дисплей') ||
-    low.includes('экран') ||
-    (low.includes('модуль') && (low.includes('amoled') || low.includes('oled') || low.includes('lcd')))
-  ) {
-    cat = 'display';
-  }
-  if (!cat) return null;
+  const category = detectCategory(low);
+  if (!category) return null;
+
+  const quality = detectQuality(name);
 
   let text = name
     .replace(/^\d\d-\d+\s*/, '')
+    .replace(/[()]/g, ' ')
     .replace(/^(дисплейный\s+модуль|дисплей|экран|акб|аккумуляторная\s+батарея|аккумулятор|батарея)\b[\s,:\-]*(для\s+)?/i, '')
+    .replace(/\s+/g, ' ')
     .trim();
 
-  // Убираем всё в скобках и хвост после закрывающей скобки (там обычно заметки/кодировка)
-  text = text.replace(/\([^)]*\)/g, ' ').replace(/\).*$/, ' ').trim();
-
-  let brand = fixText('Другие');
+  let brand = null;
   let model = text;
 
   for (const [alias, b] of BRANDS) {
@@ -146,21 +194,23 @@ function parseName(rawName) {
     }
   }
 
-  model = model
-    .split('+')[0]
-    .split(',')[0]
-    .replace(/\b(amoled|oled|lcd|tft|inc|incell|ориг\w*|копия|сервис\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  if (!brand) return null; // отсекаем всё без известного бренда (повербанки, HOCO и т.п.)
 
-  if (!model) model = 'Без модели';
+  model = cleanModel(model);
+  if (!model || model.length < 2) return null;
 
-  return { category: cat, brand, model: model.slice(0, 80) };
+  return {
+    category,
+    brand,
+    model: model.slice(0, 80),
+    quality
+  };
 }
 
-const map = new Map();
+const groups = new Map();
 const samples = [];
 let pricedRows = 0;
+let acceptedRows = 0;
 
 for (let r = 0; r < rows.length; r++) {
   const row = rows[r] || [];
@@ -182,28 +232,59 @@ for (let r = 0; r < rows.length; r++) {
 
   const parsed = parseName(name);
   if (!parsed) continue;
+  acceptedRows++;
 
   if (samples.length < 15) {
-    samples.push(parsed.category + ' | ' + parsed.brand + ' | ' + parsed.model + ' | ' + price);
+    samples.push(parsed.category + ' | ' + parsed.brand + ' | ' + parsed.model + ' | ' + parsed.quality + ' | ' + price);
   }
 
   const key = parsed.category + '|' + parsed.brand.toLowerCase() + '|' + parsed.model.toLowerCase();
-  if (!map.has(key) || price < map.get(key).price) {
-    map.set(key, { ...parsed, price: Math.round(price * 100) / 100 });
+  if (!groups.has(key)) groups.set(key, []);
+  groups.get(key).push({ ...parsed, price: Math.round(price * 100) / 100 });
+}
+
+const items = [];
+for (const variants of groups.values()) {
+  const orig = variants.filter(v => v.quality === 'original');
+  const bud = variants.filter(v => v.quality === 'budget');
+
+  let price;
+  if (orig.length > 0) {
+    price = Math.min(...orig.map(v => v.price));
+  } else {
+    price = Math.max(...variants.map(v => v.price));
   }
+
+  let price_budget = null;
+  if (bud.length > 0) {
+    price_budget = Math.min(...bud.map(v => v.price));
+  } else if (variants.length > 1) {
+    const minPrice = Math.min(...variants.map(v => v.price));
+    if (minPrice < price) price_budget = minPrice;
+  }
+
+  if (price_budget !== null && price_budget >= price) price_budget = null;
+
+  items.push({
+    category: variants[0].category,
+    brand: variants[0].brand,
+    model: variants[0].model,
+    price: Math.round(price * 100) / 100,
+    price_budget: price_budget !== null ? Math.round(price_budget * 100) / 100 : null
+  });
 }
 
 console.log('PRICED ROWS:', pricedRows);
+console.log('ACCEPTED ROWS:', acceptedRows);
 console.log('SAMPLES:', JSON.stringify(samples));
-console.log('FOUND ITEMS:', map.size);
+console.log('FOUND ITEMS:', items.length);
 
-let items = Array.from(map.values());
 if (items.length === 0) {
   console.log('NO ITEMS, USING DEMO');
-  items = [
-    { category: 'display', brand: 'Apple', model: 'iPhone 11', price: 4500 },
-    { category: 'battery', brand: 'Apple', model: 'iPhone 11', price: 1200 }
-  ];
+  items.push(
+    { category: 'display', brand: 'Apple', model: 'iPhone 11', price: 4500, price_budget: 3000 },
+    { category: 'battery', brand: 'Apple', model: 'iPhone 11', price: 1200, price_budget: 900 }
+  );
 }
 
 fs.mkdirSync('assets', { recursive: true });
