@@ -13,6 +13,8 @@ dependencies:
   path: ^1.8.3
   crypto: ^3.0.3
   ota_update: ^7.1.0
+  http: ^1.2.0
+  package_info_plus: ^8.0.0
 
 flutter:
   uses-material-design: true
