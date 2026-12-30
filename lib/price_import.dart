@@ -6,7 +6,7 @@ import 'package:file_picker/file_picker.dart';
 /// Читает Excel (.xlsx) или CSV (.csv) и возвращает список:
 /// [{'brand': 'Apple', 'model': 'iPhone 13', 'price': 9500.0}, ...]
 Future<List<Map<String, dynamic>>> pickAndParsePriceFile() async {
-  final result = await FilePicker.platform.pickFiles(
+  final result = await FilePicker.pickFiles(
     type: FileType.custom,
     allowedExtensions: ['xlsx', 'csv'],
     withData: true,
