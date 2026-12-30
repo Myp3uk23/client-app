@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:ota_update/ota_update.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'db.dart';
 import 'home_screen.dart';
 import 'register_screen.dart';
@@ -17,9 +20,10 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
   bool _updating = false;
 
-  // Прямая ссылка на последний APK в Releases
   static const _apkUrl =
       'https://github.com/Myp3uk23/client-app/releases/latest/download/app-release.apk';
+  static const _releaseApiUrl =
+      'https://api.github.com/repos/Myp3uk23/client-app/releases/latest';
 
   Future<void> _submit() async {
     if (_login.text.trim().isEmpty || _password.text.isEmpty) {
@@ -42,13 +46,44 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  bool _isNewerVersion(String latest, String current) {
+    final l = latest.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final c = current.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    for (var i = 0; i < l.length && i < c.length; i++) {
+      if (l[i] != c[i]) return l[i] > c[i];
+    }
+    return l.length > c.length;
+  }
+
   Future<void> _checkUpdate() async {
     if (_updating) return;
     setState(() => _updating = true);
 
     try {
+      final packageInfo = await PackageInfo.fromPlatform();
+      final currentVersion = packageInfo.version;
+
+      final response = await http.get(
+        Uri.parse(_releaseApiUrl),
+        headers: {'Accept': 'application/vnd.github+json'},
+      ).timeout(const Duration(seconds: 15));
+
+      if (response.statusCode != 200) {
+        _show('Не удалось проверить обновления');
+        return;
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final tag = (data['tag_name'] ?? '').toString();
+      final latestVersion = tag.startsWith('v') ? tag.substring(1) : tag;
+
+      if (latestVersion.isEmpty ||
+          !_isNewerVersion(latestVersion, currentVersion)) {
+        _show('У вас актуальная версия ($currentVersion)');
+        return;
+      }
+
       final otaUpdate = OtaUpdate();
-      // В ota_update 7.1.0 url — позиционный аргумент
       final stream = otaUpdate.execute(_apkUrl);
 
       await for (final event in stream) {
