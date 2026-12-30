@@ -3,7 +3,6 @@ import os
 import re
 import glob
 from datetime import datetime
-import openpyxl
 
 
 def to_float(v):
@@ -81,13 +80,13 @@ def extract_brand_model(name):
 
 def detect_category(name):
     low = name.lower()
-    if 'акб' in low or 'аккумулятор' in low:
-        bad = ['плата', 'контроллер', 'bms', 'программатор', 'jcid', 'шлейф', 'разъем', 'клемм']
+    if 'акб' in low or 'аккумулятор' in low or 'батарея' in low:
+        bad = ['плата', 'контроллер', 'bms', 'программатор', 'jcid', 'шлейф', 'разъем', 'клемм', 'ламп']
         if any(w in low for w in bad):
             return None
         return 'battery'
-    if 'дисплей' in low:
-        bad = ['пленка', 'стекло', 'шлейф', 'разъем', 'кнопка']
+    if 'дисплей' in low or 'модуль' in low and ('экран' in low or 'amoled' in low or 'oled' in low):
+        bad = ['пленка', 'стекло', 'шлейф', 'разъем', 'кнопка', 'рамка', 'скотч']
         if any(w in low for w in bad):
             return None
         return 'display'
@@ -95,7 +94,11 @@ def detect_category(name):
 
 
 def find_price_file():
-    for pattern in ['price/*.xlsx', '*.xlsx']:
+    patterns = [
+        'price/*.xlsx', '*.xlsx',
+        'price/*.xls', '*.xls',
+    ]
+    for pattern in patterns:
         for path in sorted(glob.glob(pattern)):
             base = os.path.basename(path)
             if base.startswith('~$') or base.startswith('.'):
@@ -104,42 +107,55 @@ def find_price_file():
     return None
 
 
-def parse_excel(path):
-    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
-    sheet = wb['ЛИСТ_1'] if 'ЛИСТ_1' in wb.sheetnames else wb.active
-
+def find_header(rows):
     name_col = None
     price_col = None
     header_row = None
 
-    max_r = min(30, sheet.max_row or 1)
-    max_c = min(30, sheet.max_column or 1)
+    for r_idx, row in enumerate(rows[:30]):
+        for c_idx, val in enumerate(row[:30]):
+            text = str(val or '').lower()
+            if 'номенклатура' in text or 'наименование' in text:
+                name_col = c_idx + 1
+                header_row = r_idx + 1
+            if 'оптов' in text and 'цен' in text:
+                price_col = c_idx + 1
 
-    for r in range(1, max_r + 1):
-        for c in range(1, max_c + 1):
-            val = str(sheet.cell(r, c).value or '').lower()
-            if 'номенклатура' in val:
-                name_col = c
-                header_row = r
-            if 'оптов' in val and 'цен' in val:
-                price_col = c
+    if not price_col:
+        for r_idx, row in enumerate(rows[:30]):
+            for c_idx, val in enumerate(row[:30]):
+                text = str(val or '').lower()
+                if 'рознич' in text and 'цен' in text:
+                    price_col = c_idx + 1
+                    if not header_row:
+                        header_row = r_idx + 1
 
-    if not name_col or not price_col or not header_row:
+    return name_col, price_col, header_row
+
+
+def process_rows(all_rows):
+    name_col, price_col, header_row = find_header(all_rows)
+    if not price_col or not header_row:
         return []
 
+    if not name_col:
+        name_col = max(1, price_col - 5)
+
     best = {}
-    for row in sheet.iter_rows(min_row=header_row + 1, values_only=False):
-        name_val = row[name_col - 1].value if name_col - 1 < len(row) else None
-        if not name_val:
+    for row in all_rows[header_row:]:
+        name_val = row[name_col - 1] if name_col - 1 < len(row) else None
+
+        if not name_val or not isinstance(name_val, str) or len(name_val.strip()) < 3:
             for c in range(max(0, name_col - 3), min(len(row), price_col - 1)):
-                v = row[c].value
+                v = row[c]
                 if isinstance(v, str) and len(v.strip()) > 5:
                     name_val = v
                     break
+
         if not isinstance(name_val, str) or len(name_val.strip()) < 3:
             continue
 
-        price_val = row[price_col - 1].value if price_col - 1 < len(row) else None
+        price_val = row[price_col - 1] if price_col - 1 < len(row) else None
         price = to_float(price_val)
         if price is None or price <= 0:
             continue
@@ -165,6 +181,24 @@ def parse_excel(path):
     return list(best.values())
 
 
+def parse_xlsx(path):
+    import openpyxl
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    sheet = wb['ЛИСТ_1'] if 'ЛИСТ_1' in wb.sheetnames else wb.active
+    all_rows = [list(r) for r in sheet.iter_rows(values_only=True)]
+    return process_rows(all_rows)
+
+
+def parse_xls(path):
+    import xlrd
+    book = xlrd.open_workbook(path, on_demand=True)
+    sheet = book.sheet_by_name('ЛИСТ_1') if 'ЛИСТ_1' in book.sheet_names() else book.sheet_by_index(0)
+    all_rows = []
+    for r in range(sheet.nrows):
+        all_rows.append([sheet.cell_value(r, c) for c in range(sheet.ncols)])
+    return process_rows(all_rows)
+
+
 def write_json(items, version):
     os.makedirs('assets', exist_ok=True)
     data = {'version': version, 'items': items}
@@ -176,6 +210,7 @@ def write_json(items, version):
 def main():
     version = os.environ.get('PRICE_VERSION') or datetime.utcnow().strftime('%Y%m%d%H%M%S')
     path = find_price_file()
+
     if not path:
         print('Excel-файл не найден, использую демо-прайс')
         demo = [
@@ -189,7 +224,14 @@ def main():
         return
 
     print('Парсим файл:', path)
-    items = parse_excel(path)
+
+    if path.lower().endswith('.xls'):
+        items = parse_xls(path)
+    else:
+        items = parse_xlsx(path)
+
+    print('Найдено позиций после фильтра:', len(items))
+
     if not items:
         print('Подходящих позиций не найдено, оставляю демо-прайс')
         demo = [
@@ -206,5 +248,5 @@ def main():
     write_json(items, version)
 
 
-if __name__ == '__main__':
+if name == 'main':
     main()
