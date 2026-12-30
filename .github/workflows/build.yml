@@ -37,11 +37,19 @@ jobs:
           storeFile=upload-keystore.jks
           EOF
 
-      - name: Патч build.gradle для подписи
+      - name: Патч build.gradle для подписи и desugaring
         run: python3 .github/scripts/patch_build.py
 
-      - name: Патч AndroidManifest и file_paths для самообновления
+      - name: Патч AndroidManifest для OTA
         run: python3 .github/scripts/patch_manifest.py
+
+      - name: Установить openpyxl
+        run: pip install openpyxl
+
+      - name: Спарсить прайс Excel в assets/prices.json
+        env:
+          PRICE_VERSION: ${{ github.run_number }}
+        run: python3 .github/scripts/parse_price.py
 
       - run: flutter pub get
       - run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
