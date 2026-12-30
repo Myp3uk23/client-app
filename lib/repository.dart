@@ -34,7 +34,8 @@ class Repository {
 
   Future<void> syncPrices({bool force = false}) async {
     try {
-      final response = await http.get(Uri.parse(_pricesUrl))
+      final response = await http
+          .get(Uri.parse(_pricesUrl))
           .timeout(const Duration(seconds: 15));
       if (response.statusCode == 200) {
         final ok = await _applyPricesJson(response.body, force: force);
@@ -83,11 +84,11 @@ class Repository {
     return _db.getRepairModels(category, brand);
   }
 
-  Future<double?> getRepairPrice(
+  Future<Map<String, dynamic>?> getRepairPriceInfo(
     String category,
     String brand,
     String model,
   ) {
-    return _db.getRepairPrice(category, brand, model);
+    return _db.getRepairPriceInfo(category, brand, model);
   }
 }
