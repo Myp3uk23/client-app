@@ -27,6 +27,8 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
   String? _selectedBrand;
   String? _selectedModel;
   double? _partPrice;
+  double? _budgetPrice;
+  bool _wantCheaper = false;
   bool _loading = true;
 
   @override
@@ -51,6 +53,8 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       _selectedModel = null;
       _models = [];
       _partPrice = null;
+      _budgetPrice = null;
+      _wantCheaper = false;
     });
     final models = await _repo.getRepairModels(widget.category, brand);
     if (!mounted) return;
@@ -66,7 +70,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     if (modelRow.isEmpty) return;
 
     final modelName = modelRow['model'] as String;
-    final price = await _repo.getRepairPrice(
+    final info = await _repo.getRepairPriceInfo(
       widget.category,
       _selectedBrand!,
       modelName,
@@ -74,7 +78,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     if (!mounted) return;
     setState(() {
       _selectedModel = modelName;
-      _partPrice = price;
+      _partPrice = info?['price'] as double?;
+      _budgetPrice = info?['price_budget'] as double?;
+      _wantCheaper = false;
     });
   }
 
@@ -87,7 +93,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
   Widget build(BuildContext context) {
     double? total;
     if (_partPrice != null) {
-      final base = _partPrice! + _laborCost;
+      final effectivePart =
+          (_wantCheaper && _budgetPrice != null) ? _budgetPrice! : _partPrice!;
+      final base = effectivePart + _laborCost;
       if (widget.category == 'display') {
         total = math.max(base, _minDisplayTotal);
       } else {
@@ -138,42 +146,61 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                         onChanged: _models.isEmpty ? null : _onModelChanged,
                       ),
                       const SizedBox(height: 24),
-                      if (_selectedModel != null && total != null) ...[
+                      if (_selectedModel != null && _partPrice != null) ...[
                         Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '$_selectedBrand $_selectedModel',
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                          child: Column(
+                            children: [
+                              SwitchListTile(
+                                title: const Text('Хочу дешевле (реплика / аналог)'),
+                                subtitle: Text(
+                                  _budgetPrice == null
+                                      ? 'Аналог для этой модели не найден'
+                                      : 'Цена с аналогом: ${_fmt(_budgetPrice!)}',
                                 ),
-                                const Divider(height: 24),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
+                                value: _wantCheaper,
+                                onChanged: _budgetPrice == null
+                                    ? null
+                                    : (v) {
+                                        setState(() => _wantCheaper = v);
+                                      },
+                              ),
+                              const Divider(height: 1),
+                              Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text(
-                                      'Стоимость ремонта:',
-                                      style: TextStyle(
+                                    Text(
+                                      '$_selectedBrand $_selectedModel',
+                                      style: const TextStyle(
+                                        fontSize: 16,
                                         fontWeight: FontWeight.bold,
                                       ),
                                     ),
-                                    Text(
-                                      _fmt(total),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 18,
-                                      ),
+                                    const Divider(height: 24),
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        const Text(
+                                          'Стоимость ремонта:',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        Text(
+                                          _fmt(total!),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 18,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
