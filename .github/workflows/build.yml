@@ -41,13 +41,13 @@ jobs:
       - name: Патч AndroidManifest для OTA
         run: python3 .github/scripts/patch_manifest.py
 
-      - name: Установить openpyxl и xlrd
-        run: pip install openpyxl xlrd
+      - name: Установить xlsx (Node.js)
+        run: npm install xlsx
 
       - name: Спарсить прайс Excel в assets/prices.json
         env:
           PRICE_VERSION: ${{ github.run_number }}
-        run: python3 .github/scripts/parse_price.py
+        run: node .github/scripts/parse_price.js
 
       - run: flutter pub get
       - run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
