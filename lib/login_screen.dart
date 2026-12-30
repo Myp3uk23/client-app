@@ -92,9 +92,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
       await for (final event in stream) {
         if (event.status == OtaStatus.DOWNLOADING) {
-          final p = event.progress;
+          final p = double.tryParse(event.value ?? '');
           if (p != null && mounted) {
-            setState(() => _downloadProgress = p);
+            setState(() => _downloadProgress = p.round());
           }
         } else if (event.status == OtaStatus.INSTALLING) {
           if (mounted) setState(() => _downloadProgress = 100);
@@ -121,8 +121,8 @@ class _LoginScreenState extends State<LoginScreen> {
         });
       }
     }
-  }
-    void _show(String text) {
+  }  
+  void _show(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
