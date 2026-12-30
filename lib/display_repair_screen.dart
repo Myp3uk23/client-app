@@ -126,28 +126,12 @@ class _DisplayRepairScreenState extends State<DisplayRepairScreen> {
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-                            const SizedBox(height: 12),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('Запчасть:'),
-                                Text(_fmt(_partPrice!)),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('Работа:'),
-                                Text(_fmt(_laborCost)),
-                              ],
-                            ),
                             const Divider(height: 24),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 const Text(
-                                  'Итого:',
+                                  'Стоимость ремонта:',
                                   style: TextStyle(fontWeight: FontWeight.bold),
                                 ),
                                 Text(
