@@ -120,11 +120,18 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                       const SizedBox(height: 8),
                       DropdownButtonFormField<String>(
                         value: _selectedBrand,
+                        isExpanded: true,
                         decoration: const InputDecoration(
                           border: OutlineInputBorder(),
                         ),
                         items: _brands
-                            .map((b) => DropdownMenuItem(value: b, child: Text(b)))
+                            .map((b) => DropdownMenuItem(
+                                  value: b,
+                                  child: Text(
+                                    b,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ))
                             .toList(),
                         onChanged: _onBrandChanged,
                       ),
@@ -134,13 +141,17 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                       DropdownButtonFormField<String>(
                         value: null,
                         key: ValueKey(_selectedBrand),
+                        isExpanded: true,
                         decoration: const InputDecoration(
                           border: OutlineInputBorder(),
                         ),
                         items: _models
                             .map((m) => DropdownMenuItem(
                                   value: m['id'].toString(),
-                                  child: Text(m['model'] as String),
+                                  child: Text(
+                                    m['model'] as String,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ))
                             .toList(),
                         onChanged: _models.isEmpty ? null : _onModelChanged,
@@ -149,13 +160,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                       if (_selectedModel != null && _partPrice != null) ...[
                         Card(
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               SwitchListTile(
-                                title: const Text('Хочу дешевле (реплика / аналог)'),
-                                subtitle: Text(
-                                  _budgetPrice == null
-                                      ? 'Аналог для этой модели не найден'
-                                      : 'Цена с аналогом: ${_fmt(_budgetPrice!)}',
+                                title: const Text(
+                                  'Хочу дешевле (реплика / аналог)',
                                 ),
                                 value: _wantCheaper,
                                 onChanged: _budgetPrice == null
@@ -164,6 +173,55 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                         setState(() => _wantCheaper = v);
                                       },
                               ),
+                              if (_wantCheaper) ...[
+                                Container(
+                                  margin: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Colors.red.shade50,
+                                    border: Border.all(
+                                      color: Colors.red.shade200,
+                                    ),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        Icons.warning_amber_rounded,
+                                        color: Colors.red.shade700,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'РЕПЛИКА / АНАЛОГ',
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.red.shade700,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'Ремонт выполняется без гарантии на запчасть.',
+                                              style: TextStyle(
+                                                color: Colors.red.shade700,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
                               const Divider(height: 1),
                               Padding(
                                 padding: const EdgeInsets.all(16),
@@ -182,9 +240,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       mainAxisAlignment:
                                           MainAxisAlignment.spaceBetween,
                                       children: [
-                                        const Text(
-                                          'Стоимость ремонта:',
-                                          style: TextStyle(
+                                        Text(
+                                          _wantCheaper
+                                              ? 'Стоимость ремонта (аналог):'
+                                              : 'Стоимость ремонта:',
+                                          style: const TextStyle(
                                             fontWeight: FontWeight.bold,
                                           ),
                                         ),
