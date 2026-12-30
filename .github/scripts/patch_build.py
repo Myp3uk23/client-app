@@ -4,7 +4,7 @@ def patch_kts(p):
     with open(p, 'r', encoding='utf-8') as f:
         s = f.read()
 
-    # 1. Импорты в самое начало файла
+    # 1. Импорты в начало файла (решает Unresolved reference)
     if 'import java.util.Properties' not in s:
         s = 'import java.util.Properties\nimport java.io.FileInputStream\n\n' + s
 
@@ -19,7 +19,7 @@ if (keystorePropertiesFile.exists()) {
 '''
         s = s.replace('android {', ks_block + 'android {', 1)
 
-    # 3. Блок signingConfigs внутри android {
+    # 3. Блок signingConfigs (внутри android, но перед buildTypes)
     if 'signingConfigs {' not in s:
         signing_block = '''    signingConfigs {
         create("release") {
@@ -31,13 +31,13 @@ if (keystorePropertiesFile.exists()) {
     }
 
 '''
-        s = s.replace('android {', 'android {\n' + signing_block, 1)
+        s = s.replace('buildTypes {', signing_block + 'buildTypes {', 1)
 
     # 4. Подпись release вместо debug
     s = s.replace('signingConfig = signingConfigs.getByName("debug")',
                   'signingConfig = signingConfigs.getByName("release")')
 
-    # 5. Desugaring: включаем флаг в compileOptions
+    # 5. Desugaring: флаг + зависимость
     if 'isCoreLibraryDesugaringEnabled' not in s:
         if 'compileOptions {' in s:
             s = s.replace('compileOptions {',
@@ -46,7 +46,6 @@ if (keystorePropertiesFile.exists()) {
             s = s.replace('android {',
                           'android {\n    compileOptions {\n        isCoreLibraryDesugaringEnabled = true\n    }', 1)
 
-    # 6. Зависимость desugar_jdk_libs
     if 'coreLibraryDesugaring' not in s:
         dep = '\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n'
         if 'dependencies {' in s:
