@@ -1,4 +1,154 @@
-Future<void> setMeta(String key, String value) async {
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:path/path.dart';
+
+String hashPassword(String password) {
+  return sha256.convert(utf8.encode(password)).toString();
+}
+
+class DatabaseHelper {
+  static final DatabaseHelper instance = DatabaseHelper._();
+  static Database? _db;
+
+  DatabaseHelper._();
+
+  Future<Database> get db async {
+    _db ??= await _initDb();
+    return _db!;
+  }
+
+  Future<Database> _initDb() async {
+    final path = join(await getDatabasesPath(), 'client_app.db');
+    return openDatabase(
+      path,
+      version: 4,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE users(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            login TEXT UNIQUE NOT NULL,
+            password TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'client'
+          )
+        ''');
+        await _createServices(db);
+        await _createDisplayPricesLegacy(db);
+        await _createRepairPrices(db);
+        await _createMeta(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) await _createServices(db);
+        if (oldVersion < 3) await _createDisplayPricesLegacy(db);
+        if (oldVersion < 4) {
+          await _createRepairPrices(db);
+          await _createMeta(db);
+        }
+      },
+    );
+  }
+
+  Future<void> _createServices(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS services(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        price REAL NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _createDisplayPricesLegacy(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS display_prices(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        brand TEXT NOT NULL,
+        model TEXT NOT NULL,
+        price REAL NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _createRepairPrices(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS repair_prices(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL,
+        brand TEXT NOT NULL,
+        model TEXT NOT NULL,
+        price REAL NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _createMeta(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS meta(
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    ''');
+  }
+
+  // ---------- Пользователи ----------
+
+  Future<int?> registerUser(String login, String password, String phone) async {
+    final database = await db;
+    try {
+      return await database.insert('users', {
+        'login': login,
+        'password': hashPassword(password),
+        'phone': phone,
+        'role': 'client',
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> loginUser(String login, String password) async {
+    final database = await db;
+    final result = await database.query(
+      'users',
+      where: 'login = ? AND password = ?',
+      whereArgs: [login, hashPassword(password)],
+    );
+    if (result.isEmpty) return null;
+    return result.first;
+  }
+
+  // ---------- Услуги ----------
+
+  Future<List<Map<String, dynamic>>> getServices() async {
+    final database = await db;
+    return database.query('services', orderBy: 'id DESC');
+  }
+
+  Future<int> addService(String name, double price) async {
+    final database = await db;
+    return database.insert('services', {'name': name, 'price': price});
+  }
+
+  Future<int> deleteService(int id) async {
+    final database = await db;
+    return database.delete('services', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ---------- Мета ----------
+
+  Future<String?> getMeta(String key) async {
+    final database = await db;
+    final rows = await database.query(
+      'meta',
+      where: 'key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['value'] as String?;
+  }
+    Future<void> setMeta(String key, String value) async {
     final database = await db;
     await database.insert(
       'meta',
@@ -7,11 +157,12 @@ Future<void> setMeta(String key, String value) async {
     );
   }
 
-  // ---------- Прайс ремонта (дисплей/АКБ/и др.) ----------
+  // ---------- Прайс ремонта ----------
 
   Future<int> getRepairPricesCount() async {
     final database = await db;
-    final res = await database.rawQuery('SELECT COUNT(*) AS c FROM repair_prices');
+    final res =
+        await database.rawQuery('SELECT COUNT(*) AS c FROM repair_prices');
     return Sqflite.firstIntValue(res) ?? 0;
   }
 
