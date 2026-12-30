@@ -248,5 +248,5 @@ def main():
     write_json(items, version)
 
 
-if name == 'main':
+if __name__ == '__main__':
     main()
