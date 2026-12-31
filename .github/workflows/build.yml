@@ -49,6 +49,12 @@ jobs:
           PRICE_VERSION: ${{ github.run_number }}
         run: node .github/scripts/parse_price.js
 
+      - name: Установить Pillow для иконок
+        run: pip install pillow
+
+      - name: Сгенерировать иконку приложения
+        run: python3 .github/scripts/generate_icons.py
+
       - run: flutter pub get
       - run: flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
 
