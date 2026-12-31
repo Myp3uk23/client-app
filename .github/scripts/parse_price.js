@@ -1,9 +1,9 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V6 ===');
+console.log('=== PARSER V7 ===');
 
-const CP1252 = {
+const CP1252_MAP = {
   0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
   0x2020: 0x86, 0x2021: 0x87, 0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A,
   0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92,
@@ -12,41 +12,74 @@ const CP1252 = {
   0x017E: 0x9E, 0x0178: 0x9F
 };
 
-function tryDecodeMojibake(s) {
-  const bytes = [];
-  for (const ch of s) {
-    const code = ch.codePointAt(0);
-    if (code <= 255) {
-      bytes.push(code);
-    } else if (CP1252[code] !== undefined) {
-      bytes.push(CP1252[code]);
-    } else {
-      return null;
-    }
-  }
-  const buf = Buffer.from(bytes);
-  const utf8 = buf.toString('utf8');
-  if (!utf8.includes('\uFFFD') && /[а-яА-ЯёЁ]/.test(utf8)) return utf8;
-  try {
-    const cp = new TextDecoder('windows-1251').decode(buf);
-    if (/[а-яА-ЯёЁ]/.test(cp)) return cp;
-  } catch (e) {}
-  return null;
+function charToByte(ch) {
+  if (!ch) return -1;
+  const cp = ch.codePointAt(0);
+  if (cp <= 255) return cp;
+  if (CP1252_MAP[cp] !== undefined) return CP1252_MAP[cp];
+  return -1;
 }
 
 function fixText(s) {
-  if (typeof s !== 'string' || !s) return s;
-  let cur = s;
-  for (let i = 0; i < 2; i++) {
-    const d = tryDecodeMojibake(cur);
-    if (d && d !== cur) cur = d;
-    else break;
+  if (typeof s !== 'string' || !s) return '';
+  let out = '';
+  let i = 0;
+
+  while (i < s.length) {
+    const ch = s[i];
+    const cp = ch.codePointAt(0);
+
+    // UTF-8 кириллица, ошибочно прочитанная как CP1252 (Ð/Ñ + 0x80..0xBF)
+    if ((cp === 0xD0 || cp === 0xD1) && i + 1 < s.length) {
+      const next = s[i + 1];
+      const b2 = charToByte(next);
+      if (b2 >= 0x80 && b2 <= 0xBF) {
+        const code = ((cp & 0x1F) << 6) | (b2 & 0x3F);
+        out += String.fromCharCode(code);
+        i += 2;
+        continue;
+      }
+      // Случай, когда 0x80 («€») превратился в ▯ (U+FFFD)
+      if (next === '\uFFFD' || next === '\u25AF') {
+        if (cp === 0xD1) {
+          out += 'р';
+        }
+        i += 2;
+        continue;
+      }
+    }
+
+    // CP1251, ошибочно прочитанная как Latin-1/CP1252 (À-ÿ)
+    if (cp >= 0x00C0 && cp <= 0x00FF) {
+      try {
+        const dec = new TextDecoder('windows-1251').decode(Buffer.from([cp]));
+        if (dec && /[а-яА-ЯёЁ]/.test(dec)) {
+          out += dec;
+          i++;
+          continue;
+        }
+      } catch (e) {}
+    }
+
+    // Выкидываем нечитаемые/управляющие символы
+    if (cp === 0xFFFD || cp === 0x25AF || (cp < 32 && cp !== 9 && cp !== 10 && cp !== 13)) {
+      i++;
+      continue;
+    }
+
+    out += ch;
+    i++;
   }
-  cur = cur.replace(/[\u00A0-\u00FF\u0152-\u0178\u2013-\u203A\u20AC\u2122]{3,}/g, (m) => {
-    const d = tryDecodeMojibake(m);
-    return d && /[а-яА-ЯёЁ]/.test(d) ? d : m;
-  });
-  return cur;
+
+  return out;
+}
+
+function sanitizeModel(str) {
+  // Оставляем только латиницу, кириллицу, цифры и базовые разделители
+  return str
+    .replace(/[^A-Za-zА-Яа-яЁё0-9\s\/+\-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 const files = fs.readdirSync('.');
@@ -57,7 +90,7 @@ if (!file) {
 }
 console.log('FILE:', file);
 
-const wb = XLSX.readFile(file);
+const wb = XLSX.readFile(file, { codepage: 1251 });
 const sheet = wb.Sheets[wb.SheetNames[0]];
 const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null });
 console.log('ROWS:', rows.length);
@@ -142,25 +175,41 @@ function detectCategory(low) {
   return null;
 }
 
-function detectQuality(rawName) {
+function detectVariant(rawName) {
   const low = rawName.toLowerCase();
-  const isOrig = /ориг|original|сервис|с донора|донор|100%\s*or|\bor\b/i.test(rawName);
-  if (isOrig) return 'original';
 
-  const isBudget = /incell|\binc\b|tft|lcd|копия|копи|реплик|аналог|эконом|неориг|oled|amoled/i.test(low);
-  if (isBudget) return 'budget';
+  const isOrig = /ориг|original|сервис|с донора|донор|100%\s*or/i.test(rawName);
+  if (isOrig) {
+    return { label: 'Оригинал / Сервисный', is_budget: false };
+  }
 
-  return 'unknown';
+  if (/incell|in-cell|\binc\b/i.test(low)) {
+    return { label: 'Реплика (INCELL)', is_budget: true };
+  }
+  if (/tft/i.test(low)) {
+    return { label: 'Реплика (TFT)', is_budget: true };
+  }
+  if (/lcd/i.test(low)) {
+    return { label: 'Реплика (LCD)', is_budget: true };
+  }
+  if (/amoled|oled/i.test(low)) {
+    return { label: 'Реплика (OLED)', is_budget: true };
+  }
+  if (/копия|копи|реплик|аналог|эконом|неориг/i.test(rawName)) {
+    return { label: 'Реплика', is_budget: true };
+  }
+
+  return { label: 'Стандарт', is_budget: false };
 }
 
 function cleanModel(raw) {
-  return raw
-    .split('+')[0]
-    .split(',')[0]
-    .replace(/\b(amoled|oled|lcd|tft|incell|\binc\b|ориг\w*|копия|копи|реплик\w*|аналог\w*|сервис\w*|съемн\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт|100%\s*or|100%|\bor\b)\b/gi, ' ')
-    .replace(/\s*\/\s*/g, ' / ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return sanitizeModel(
+    raw
+      .split('+')[0]
+      .split(',')[0]
+      .replace(/\b(amoled|oled|lcd|tft|incell|\binc\b|ориг\w*|копия|копи|реплик\w*|аналог\w*|сервис\w*|съемн\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт|100%\s*or|100%|\bor\b)\b/gi, ' ')
+      .replace(/\s*\/\s*/g, ' / ')
+  );
 }
 
 function parseName(rawName) {
@@ -170,7 +219,7 @@ function parseName(rawName) {
   const category = detectCategory(low);
   if (!category) return null;
 
-  const quality = detectQuality(name);
+  const variant = detectVariant(name);
 
   let text = name
     .replace(/^\d\d-\d+\s*/, '')
@@ -194,7 +243,7 @@ function parseName(rawName) {
     }
   }
 
-  if (!brand) return null; // отсекаем всё без известного бренда (повербанки, HOCO и т.п.)
+  if (!brand) return null;
 
   model = cleanModel(model);
   if (!model || model.length < 2) return null;
@@ -203,7 +252,8 @@ function parseName(rawName) {
     category,
     brand,
     model: model.slice(0, 80),
-    quality
+    variant_label: variant.label,
+    is_budget: variant.is_budget
   };
 }
 
@@ -235,7 +285,9 @@ for (let r = 0; r < rows.length; r++) {
   acceptedRows++;
 
   if (samples.length < 15) {
-    samples.push(parsed.category + ' | ' + parsed.brand + ' | ' + parsed.model + ' | ' + parsed.quality + ' | ' + price);
+    samples.push(
+      parsed.category + ' | ' + parsed.brand + ' | ' + parsed.model + ' | ' + parsed.variant_label + ' | ' + price
+    );
   }
 
   const key = parsed.category + '|' + parsed.brand.toLowerCase() + '|' + parsed.model.toLowerCase();
@@ -244,33 +296,54 @@ for (let r = 0; r < rows.length; r++) {
 }
 
 const items = [];
+
 for (const variants of groups.values()) {
-  const orig = variants.filter(v => v.quality === 'original');
-  const bud = variants.filter(v => v.quality === 'budget');
-
-  let price;
-  if (orig.length > 0) {
-    price = Math.min(...orig.map(v => v.price));
-  } else {
-    price = Math.max(...variants.map(v => v.price));
+  const dedupMap = new Map();
+  for (const v of variants) {
+    const k = v.variant_label + '|' + v.price;
+    if (!dedupMap.has(k)) {
+      dedupMap.set(k, {
+        label: v.variant_label,
+        price: v.price,
+        is_budget: v.is_budget
+      });
+    }
   }
 
-  let price_budget = null;
-  if (bud.length > 0) {
-    price_budget = Math.min(...bud.map(v => v.price));
-  } else if (variants.length > 1) {
-    const minPrice = Math.min(...variants.map(v => v.price));
-    if (minPrice < price) price_budget = minPrice;
+  let list = Array.from(dedupMap.values());
+
+  // Сортируем: сначала оригиналы по цене, потом бюджетные по возрастанию
+  list.sort((a, b) => {
+    if (a.is_budget !== b.is_budget) return a.is_budget ? 1 : -1;
+    return a.price - b.price;
+  });
+
+  // Если одинаковых подписей несколько с разными ценами — добавим номер
+  const labelCount = {};
+  for (const v of list) {
+    labelCount[v.label] = (labelCount[v.label] || 0) + 1;
+  }
+  const seen = {};
+  for (const v of list) {
+    if (labelCount[v.label] > 1) {
+      seen[v.label] = (seen[v.label] || 0) + 1;
+      v.label = v.label + ' #' + seen[v.label];
+    }
   }
 
-  if (price_budget !== null && price_budget >= price) price_budget = null;
+  // Ограничим до 8 вариантов (1-2 оригинала + до 6 копий)
+  const origs = list.filter(v => !v.is_budget);
+  const buds = list.filter(v => v.is_budget).slice(0, 6);
+  list = [...origs.slice(0, 2), ...buds];
+
+  const defaultPrice = origs.length > 0 ? origs[0].price : list[0].price;
 
   items.push({
     category: variants[0].category,
     brand: variants[0].brand,
     model: variants[0].model,
-    price: Math.round(price * 100) / 100,
-    price_budget: price_budget !== null ? Math.round(price_budget * 100) / 100 : null
+    price: defaultPrice,
+    variants: list
   });
 }
 
@@ -282,8 +355,26 @@ console.log('FOUND ITEMS:', items.length);
 if (items.length === 0) {
   console.log('NO ITEMS, USING DEMO');
   items.push(
-    { category: 'display', brand: 'Apple', model: 'iPhone 11', price: 4500, price_budget: 3000 },
-    { category: 'battery', brand: 'Apple', model: 'iPhone 11', price: 1200, price_budget: 900 }
+    {
+      category: 'display',
+      brand: 'Apple',
+      model: 'iPhone 11',
+      price: 4500,
+      variants: [
+        { label: 'Оригинал / Сервисный', price: 4500, is_budget: false },
+        { label: 'Реплика (INCELL)', price: 1800, is_budget: true },
+        { label: 'Реплика (OLED)', price: 2600, is_budget: true }
+      ]
+    },
+    {
+      category: 'battery',
+      brand: 'Apple',
+      model: 'iPhone 11',
+      price: 1200,
+      variants: [
+        { label: 'Стандарт', price: 1200, is_budget: false }
+      ]
+    }
   );
 }
 
