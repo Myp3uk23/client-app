@@ -22,7 +22,7 @@ class DatabaseHelper {
     final path = join(await getDatabasesPath(), 'client_app.db');
     return openDatabase(
       path,
-      version: 5,
+      version: 6,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE users(
@@ -41,7 +41,7 @@ class DatabaseHelper {
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createServices(db);
         if (oldVersion < 3) await _createDisplayPricesLegacy(db);
-        if (oldVersion < 5) {
+        if (oldVersion < 6) {
           await db.execute('DROP TABLE IF EXISTS repair_prices');
           await db.execute('DROP TABLE IF EXISTS meta');
           await _createRepairPrices(db);
@@ -80,7 +80,7 @@ class DatabaseHelper {
         brand TEXT NOT NULL,
         model TEXT NOT NULL,
         price REAL NOT NULL,
-        price_budget REAL
+        variants_json TEXT NOT NULL
       )
     ''');
   }
@@ -170,14 +170,13 @@ class DatabaseHelper {
       await txn.delete('repair_prices');
       final batch = txn.batch();
       for (final item in items) {
+        final variants = (item['variants'] ?? []) as List;
         batch.insert('repair_prices', {
           'category': item['category'],
           'brand': item['brand'],
           'model': item['model'],
           'price': (item['price'] as num).toDouble(),
-          'price_budget': item['price_budget'] == null
-              ? null
-              : (item['price_budget'] as num).toDouble(),
+          'variants_json': jsonEncode(variants),
         });
       }
       await batch.commit(noResult: true);
@@ -224,11 +223,29 @@ class DatabaseHelper {
       limit: 1,
     );
     if (rows.isEmpty) return null;
+
+    List<Map<String, dynamic>> variants = [];
+    try {
+      final decoded = jsonDecode(rows.first['variants_json'] as String? ?? '[]');
+      if (decoded is List) {
+        variants = decoded
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {}
+
+    if (variants.isEmpty) {
+      variants.add({
+        'label': 'Стандарт',
+        'price': (rows.first['price'] as num).toDouble(),
+        'is_budget': false,
+      });
+    }
+
     return {
       'price': (rows.first['price'] as num).toDouble(),
-      'price_budget': rows.first['price_budget'] == null
-          ? null
-          : (rows.first['price_budget'] as num).toDouble(),
+      'variants': variants,
     };
   }
 }
