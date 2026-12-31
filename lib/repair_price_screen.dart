@@ -26,9 +26,8 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
   List<Map<String, dynamic>> _models = [];
   String? _selectedBrand;
   String? _selectedModel;
-  double? _partPrice;
-  double? _budgetPrice;
-  bool _wantCheaper = false;
+  List<Map<String, dynamic>> _variants = [];
+  int _selectedVariantIndex = 0;
   bool _loading = true;
 
   @override
@@ -52,9 +51,8 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       _selectedBrand = brand;
       _selectedModel = null;
       _models = [];
-      _partPrice = null;
-      _budgetPrice = null;
-      _wantCheaper = false;
+      _variants = [];
+      _selectedVariantIndex = 0;
     });
     final models = await _repo.getRepairModels(widget.category, brand);
     if (!mounted) return;
@@ -76,11 +74,29 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       modelName,
     );
     if (!mounted) return;
+
+    List<Map<String, dynamic>> variants = [];
+    if (info != null && info['variants'] is List) {
+      variants = (info['variants'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    if (variants.isEmpty && info != null && info['price'] != null) {
+      variants.add({
+        'label': 'Стандарт',
+        'price': (info['price'] as num).toDouble(),
+        'is_budget': false,
+      });
+    }
+
+    int defaultIndex = variants.indexWhere((v) => v['is_budget'] != true);
+    if (defaultIndex < 0) defaultIndex = 0;
+
     setState(() {
       _selectedModel = modelName;
-      _partPrice = info?['price'] as double?;
-      _budgetPrice = info?['price_budget'] as double?;
-      _wantCheaper = false;
+      _variants = variants;
+      _selectedVariantIndex = defaultIndex;
     });
   }
 
@@ -91,17 +107,32 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+
+    final selectedVariant =
+        _variants.isNotEmpty && _selectedVariantIndex < _variants.length
+            ? _variants[_selectedVariantIndex]
+            : null;
+
+    final bool isBudgetSelected = selectedVariant?['is_budget'] == true;
+    final double? partPrice = selectedVariant != null
+        ? (selectedVariant['price'] as num).toDouble()
+        : null;
+
     double? total;
-    if (_partPrice != null) {
-      final effectivePart =
-          (_wantCheaper && _budgetPrice != null) ? _budgetPrice! : _partPrice!;
-      final base = effectivePart + _laborCost;
+    if (partPrice != null) {
+      final base = partPrice + _laborCost;
       if (widget.category == 'display') {
         total = math.max(base, _minDisplayTotal);
       } else {
         total = base;
       }
     }
+
+    final hasOriginal = _variants.any((v) => v['is_budget'] != true);
+    final budgetVariants =
+        _variants.where((v) => v['is_budget'] == true).toList();
+    final hasBudget = budgetVariants.isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
@@ -113,158 +144,209 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                 ? const Center(
                     child: Text('Прайс пока не загружен. Загрузите Excel на GitHub.'),
                   )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text('Выберите марку:'),
-                      const SizedBox(height: 8),
-                      DropdownButtonFormField<String>(
-                        value: _selectedBrand,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
-                        ),
-                        items: _brands
-                            .map((b) => DropdownMenuItem(
-                                  value: b,
-                                  child: Text(
-                                    b,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ))
-                            .toList(),
-                        onChanged: _onBrandChanged,
-                      ),
-                      const SizedBox(height: 16),
-                      const Text('Выберите модель:'),
-                      const SizedBox(height: 8),
-                      DropdownButtonFormField<String>(
-                        value: null,
-                        key: ValueKey(_selectedBrand),
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
-                        ),
-                        items: _models
-                            .map((m) => DropdownMenuItem(
-                                  value: m['id'].toString(),
-                                  child: Text(
-                                    m['model'] as String,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ))
-                            .toList(),
-                        onChanged: _models.isEmpty ? null : _onModelChanged,
-                      ),
-                      const SizedBox(height: 24),
-                      if (_selectedModel != null && _partPrice != null) ...[
-                        Card(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SwitchListTile(
-                                title: const Text(
-                                  'Хочу дешевле (реплика / аналог)',
-                                ),
-                                value: _wantCheaper,
-                                onChanged: _budgetPrice == null
-                                    ? null
-                                    : (v) {
-                                        setState(() => _wantCheaper = v);
-                                      },
-                              ),
-                              if (_wantCheaper) ...[
-                                Container(
-                                  margin: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                  ),
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    color: Colors.red.shade50,
-                                    border: Border.all(
-                                      color: Colors.red.shade200,
+                : SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text('Выберите марку:'),
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String>(
+                          value: _selectedBrand,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                          ),
+                          items: _brands
+                              .map((b) => DropdownMenuItem(
+                                    value: b,
+                                    child: Text(
+                                      b,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Icon(
-                                        Icons.warning_amber_rounded,
-                                        color: Colors.red.shade700,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              'РЕПЛИКА / АНАЛОГ',
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                color: Colors.red.shade700,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              'Ремонт выполняется без гарантии на запчасть.',
-                                              style: TextStyle(
-                                                color: Colors.red.shade700,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                              ],
-                              const Divider(height: 1),
-                              Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '$_selectedBrand $_selectedModel',
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                                  ))
+                              .toList(),
+                          onChanged: _onBrandChanged,
+                        ),
+                        const SizedBox(height: 16),
+                        const Text('Выберите модель:'),
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String>(
+                          value: null,
+                          key: ValueKey(_selectedBrand),
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                          ),
+                          items: _models
+                              .map((m) => DropdownMenuItem(
+                                    value: m['id'].toString(),
+                                    child: Text(
+                                      m['model'] as String,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                    const Divider(height: 24),
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text(
-                                          _wantCheaper
-                                              ? 'Стоимость ремонта (аналог):'
-                                              : 'Стоимость ремонта:',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
+                                  ))
+                              .toList(),
+                          onChanged: _models.isEmpty ? null : _onModelChanged,
+                        ),
+                        const SizedBox(height: 24),
+                        if (_selectedModel != null &&
+                            selectedVariant != null &&
+                            total != null) ...[
+                          Card(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (hasOriginal && hasBudget)
+                                  SwitchListTile(
+                                    title: const Text(
+                                      'Хочу дешевле (реплика / аналог)',
+                                    ),
+                                    value: isBudgetSelected,
+                                    onChanged: (v) {
+                                      final idx = v
+                                          ? _variants.indexWhere(
+                                              (x) => x['is_budget'] == true)
+                                          : _variants.indexWhere(
+                                              (x) => x['is_budget'] != true);
+                                      if (idx >= 0) {
+                                        setState(() => _selectedVariantIndex = idx);
+                                      }
+                                    },
+                                  ),
+                                if (isBudgetSelected && budgetVariants.length > 1)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      0,
+                                      16,
+                                      8,
+                                    ),
+                                    child: DropdownButtonFormField<int>(
+                                      value: _selectedVariantIndex,
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Выберите вариант копии',
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      items: List.generate(_variants.length, (i) {
+                                        final v = _variants[i];
+                                        if (v['is_budget'] != true) return null;
+                                        return DropdownMenuItem<int>(
+                                          value: i,
+                                          child: Text(
+                                            '${v['label']} — ${_fmt(v['price'] as num)}',
+                                            overflow: TextOverflow.ellipsis,
                                           ),
+                                        );
+                                      }).whereType<DropdownMenuItem<int>>().toList(),
+                                      onChanged: (i) {
+                                        if (i != null) {
+                                          setState(() => _selectedVariantIndex = i);
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                if (isBudgetSelected)
+                                  Container(
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                    ),
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: cs.errorContainer,
+                                      border: Border.all(color: cs.error),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Icon(
+                                          Icons.warning_amber_rounded,
+                                          color: cs.onErrorContainer,
                                         ),
-                                        Text(
-                                          _fmt(total!),
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 18,
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'РЕПЛИКА / АНАЛОГ',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  color: cs.onErrorContainer,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                'Ремонт выполняется без гарантии на запчасть.',
+                                                style: TextStyle(
+                                                  color: cs.onErrorContainer,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ],
                                     ),
-                                  ],
+                                  ),
+                                const SizedBox(height: 8),
+                                const Divider(height: 1),
+                                Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '$_selectedBrand $_selectedModel',
+                                        style: const TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        selectedVariant['label'] as String? ?? '',
+                                        style: TextStyle(
+                                          color: cs.primary,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const Divider(height: 24),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              isBudgetSelected
+                                                  ? 'Стоимость ремонта (аналог):'
+                                                  : 'Стоимость ремонта:',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            _fmt(total),
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 18,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
       ),
     );
