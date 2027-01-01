@@ -1,7 +1,7 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V9 ===');
+console.log('=== PARSER V10 ===');
 
 const CP1252_MAP = {
   0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
@@ -87,7 +87,6 @@ function sanitizeModel(str) {
 
 function normalizeModel(str) {
   let s = str;
-  // Убираем повтор бренда после слэша: "iPhone 12 / iPhone 12 Pro" -> "iPhone 12 / 12 Pro"
   s = s.replace(
     /\s*\/\s*(iPhone|Samsung|Galaxy|Xiaomi|Redmi|Honor|Huawei|Realme|OPPO|Vivo|Tecno|Infinix|Apple|Google|Pixel|OnePlus|Nokia|Motorola|Sony|Meizu|ZTE|Nothing)\s+/gi,
     ' / '
@@ -199,26 +198,40 @@ function detectCategory(low) {
 function detectVariant(rawName) {
   const low = rawName.toLowerCase();
 
-  // Явный оригинал / сервис / донор / OR
-  if (/ориг|ор[^а-яa-z0-9]{0,2}г|original|сервис|с\s+донора|донор|100%\s*or|\bor\b/i.test(rawName)) {
-    return { label: 'Оригинал / Сервисный', is_budget: false };
+  if (/ориг|ор[^а-яёa-z0-9]{0,2}г|original|сервис|с\s+донора|донор|100%\s*or/i.test(rawName)) {
+    return { label: 'Оригинал / Сервисный', is_budget: false, rank: 0 };
   }
 
-  if (/incell|in-cell|\binc\b/i.test(low)) return { label: 'Аналог (INCELL)', is_budget: true };
-  if (/tft/i.test(low)) return { label: 'Аналог (TFT)', is_budget: true };
-  if (/lcd/i.test(low)) return { label: 'Аналог (LCD)', is_budget: true };
-  if (/amoled|oled/i.test(low)) return { label: 'Аналог (OLED)', is_budget: true };
-  if (/копи|реплик|аналог|эконом|неориг/i.test(rawName)) return { label: 'Аналог', is_budget: true };
+  if (/amoled|oled/i.test(low)) {
+    return { label: 'Аналог (OLED/AMOLED)', is_budget: true, rank: 1 };
+  }
+  if (/incell|in-cell/i.test(low) || /(^|[^a-zа-яё0-9])inc([^a-zа-яё0-9]|$)/i.test(low)) {
+    return { label: 'Аналог (INCELL)', is_budget: true, rank: 2 };
+  }
+  if (/tft/i.test(low)) {
+    return { label: 'Аналог (TFT)', is_budget: true, rank: 3 };
+  }
+  if (/lcd/i.test(low)) {
+    return { label: 'Аналог (LCD)', is_budget: true, rank: 4 };
+  }
+  if (/копи|реплик|аналог|эконом|неориг/i.test(rawName)) {
+    return { label: 'Аналог', is_budget: true, rank: 5 };
+  }
 
-  // Без явной метки — считаем аналогом (стандарт)
-  return { label: 'Аналог (стандарт)', is_budget: true };
+  return { label: 'Аналог (стандарт)', is_budget: true, rank: 5 };
+}
+
+const CLEAN_WORDS = /(?<![\p{L}\p{N}])(?:amoled|oled|lcd|tft|incell|inc|ориг[а-яё]*|ор[^а-яёa-z0-9]{0,2}г|копи[а-яё]*|реплик[а-яё]*|аналог[а-яё]*|сервис[а-яё]*|съемн[а-яё]*|съёмн[а-яё]*|рамк[а-яё]*|тачскрин[а-яё]*|черн[а-яё]*|бел[а-яё]*|син[а-яё]*|красн[а-яё]*|зелен[а-яё]*|золот[а-яё]*|серебр[а-яё]*|сер[ыо][а-яё]*|графит[а-яё]*|титан[а-яё]*|фиолетов[а-яё]*|розов[а-яё]*|желт[а-яё]*|оранж[а-яё]*|голуб[а-яё]*|бирюзов[а-яё]*|бордов[а-яё]*|пурпурн[а-яё]*|black|white|blue|gold|silver|gray|grey|green|red|purple|pink|yellow|original|oem|copy|шт|100%\s*or|100%|or)(?![\p{L}\p{N}])/giu;
+
+function stripExtras(s) {
+  return s
+    .replace(/\s+\+\s+.*$/i, ' ')
+    .replace(/\s*\+\s*(?=(рамк|тачскрин|стекл|камер|шлейф|кнопк|акб|блок|комплект))/i, ' ');
 }
 
 function cleanModel(raw) {
-  let s = raw
-    .split('+')[0]
-    .split(',')[0]
-    .replace(/\b(amoled|oled|lcd|tft|incell|\binc\b|ориг\w*|ор[^а-яa-z0-9]{0,2}г|копия|копи|реплик\w*|аналог\w*|сервис\w*|съемн\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт|100%\s*or|100%|\bor\b)\b/gi, ' ');
+  let s = stripExtras(raw.split(',')[0]);
+  s = s.replace(CLEAN_WORDS, ' ');
   s = sanitizeModel(s);
   s = normalizeModel(s);
   return s;
@@ -265,7 +278,8 @@ function parseName(rawName) {
     brand,
     model: model.slice(0, 80),
     variant_label: variant.label,
-    is_budget: variant.is_budget
+    is_budget: variant.is_budget,
+    rank: variant.rank
   };
 }
 
@@ -317,14 +331,15 @@ for (const variants of groups.values()) {
       dedupMap.set(k, {
         label: v.variant_label,
         price: v.price,
-        is_budget: v.is_budget
+        is_budget: v.is_budget,
+        rank: v.rank
       });
     }
   }
 
   let list = Array.from(dedupMap.values());
 
-  // Защита: если «оригинал» дешевле любого аналога — переводим его в аналог
+  // Защита: если «оригинал» дешевле любого аналога — считаем его аналогом
   const budgetPrices = list.filter(v => v.is_budget).map(v => v.price);
   if (budgetPrices.length > 0) {
     const minBudget = Math.min(...budgetPrices);
@@ -332,20 +347,37 @@ for (const variants of groups.values()) {
       if (!v.is_budget && v.price < minBudget) {
         v.is_budget = true;
         v.label = 'Аналог (стандарт)';
+        v.rank = 5;
       }
     }
   }
 
-  list.sort((a, b) => {
-    if (a.is_budget !== b.is_budget) return a.is_budget ? 1 : -1;
-    return a.price - b.price;
-  });
+  // Оригиналы: сначала самые дорогие (обычно это реальный оригинал/сервис)
+  const origs = list
+    .filter(v => !v.is_budget)
+    .sort((a, b) => b.price - a.price)
+    .slice(0, 2);
 
-  const origs = list.filter(v => !v.is_budget);
-  const buds = list.filter(v => v.is_budget).slice(0, 6);
-  list = [...origs.slice(0, 2), ...buds];
+  // Аналоги: OLED/AMOLED -> INCELL -> TFT -> LCD -> стандарт, внутри группы по цене
+  const buds = list
+    .filter(v => v.is_budget)
+    .sort((a, b) => {
+      const ra = a.rank ?? 5;
+      const rb = b.rank ?? 5;
+      if (ra !== rb) return ra - rb;
+      return a.price - b.price;
+    })
+    .slice(0, 20);
 
-  const defaultPrice = origs.length > 0 ? origs[0].price : list[0].price;
+  list = [...origs, ...buds].map(v => ({
+    label: v.label,
+    price: v.price,
+    is_budget: v.is_budget
+  }));
+
+  if (list.length === 0) continue;
+
+  const defaultPrice = list[0].price;
 
   items.push({
     category: variants[0].category,
@@ -371,6 +403,7 @@ if (items.length === 0) {
       price: 4500,
       variants: [
         { label: 'Оригинал / Сервисный', price: 4500, is_budget: false },
+        { label: 'Аналог (OLED/AMOLED)', price: 3000, is_budget: true },
         { label: 'Аналог (INCELL)', price: 1800, is_budget: true }
       ]
     },
