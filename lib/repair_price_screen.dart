@@ -84,7 +84,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     }
     if (variants.isEmpty && info != null && info['price'] != null) {
       variants.add({
-        'label': 'Стандарт',
+        'label': 'Оригинал / Стандарт',
         'price': (info['price'] as num).toDouble(),
         'is_budget': false,
       });
@@ -105,6 +105,14 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     return '${v.toStringAsFixed(isWhole ? 0 : 2)} ₽';
   }
 
+  double _calcTotal(double partPrice) {
+    final base = partPrice + _laborCost;
+    if (widget.category == 'display') {
+      return math.max(base, _minDisplayTotal);
+    }
+    return base;
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -114,25 +122,19 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
             ? _variants[_selectedVariantIndex]
             : null;
 
+    final hasOriginal = _variants.any((v) => v['is_budget'] != true);
+    final hasBudget = _variants.any((v) => v['is_budget'] == true);
+    final budgetVariants =
+        _variants.where((v) => v['is_budget'] == true).toList();
+
     final bool isBudgetSelected = selectedVariant?['is_budget'] == true;
+    final bool noOriginal = _variants.isNotEmpty && !hasOriginal;
+
     final double? partPrice = selectedVariant != null
         ? (selectedVariant['price'] as num).toDouble()
         : null;
 
-    double? total;
-    if (partPrice != null) {
-      final base = partPrice + _laborCost;
-      if (widget.category == 'display') {
-        total = math.max(base, _minDisplayTotal);
-      } else {
-        total = base;
-      }
-    }
-
-    final hasOriginal = _variants.any((v) => v['is_budget'] != true);
-    final budgetVariants =
-        _variants.where((v) => v['is_budget'] == true).toList();
-    final hasBudget = budgetVariants.isNotEmpty;
+    final double? total = partPrice != null ? _calcTotal(partPrice) : null;
 
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
@@ -213,7 +215,8 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       }
                                     },
                                   ),
-                                if (isBudgetSelected && budgetVariants.length > 1)
+                                if (isBudgetSelected &&
+                                    budgetVariants.length > 1)
                                   Padding(
                                     padding: const EdgeInsets.fromLTRB(
                                       16,
@@ -231,14 +234,19 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       items: List.generate(_variants.length, (i) {
                                         final v = _variants[i];
                                         if (v['is_budget'] != true) return null;
+                                        final vTotal = _calcTotal(
+                                          (v['price'] as num).toDouble(),
+                                        );
                                         return DropdownMenuItem<int>(
                                           value: i,
                                           child: Text(
-                                            '${v['label']} — ${_fmt(v['price'] as num)}',
+                                            '${v['label']} — ${_fmt(vTotal)}',
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         );
-                                      }).whereType<DropdownMenuItem<int>>().toList(),
+                                      })
+                                          .whereType<DropdownMenuItem<int>>()
+                                          .toList(),
                                       onChanged: (i) {
                                         if (i != null) {
                                           setState(() => _selectedVariantIndex = i);
@@ -246,7 +254,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       },
                                     ),
                                   ),
-                                if (isBudgetSelected)
+                                if (isBudgetSelected || noOriginal)
                                   Container(
                                     margin: const EdgeInsets.symmetric(
                                       horizontal: 16,
@@ -272,7 +280,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                                 CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                'РЕПЛИКА / АНАЛОГ',
+                                                noOriginal
+                                                    ? 'ОРИГИНАЛ ОТСУТСТВУЕТ В ПРАЙСЕ'
+                                                    : 'РЕПЛИКА / АНАЛОГ',
                                                 style: TextStyle(
                                                   fontWeight: FontWeight.bold,
                                                   color: cs.onErrorContainer,
@@ -280,7 +290,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                               ),
                                               const SizedBox(height: 4),
                                               Text(
-                                                'Ремонт выполняется без гарантии на запчасть.',
+                                                noOriginal
+                                                    ? 'Для этой модели доступен только аналог. Ремонт выполняется без гарантии на запчасть.'
+                                                    : 'Ремонт выполняется без гарантии на запчасть.',
                                                 style: TextStyle(
                                                   color: cs.onErrorContainer,
                                                 ),
