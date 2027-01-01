@@ -84,9 +84,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     }
     if (variants.isEmpty && info != null && info['price'] != null) {
       variants.add({
-        'label': 'Оригинал / Стандарт',
+        'label': 'Аналог (стандарт)',
         'price': (info['price'] as num).toDouble(),
-        'is_budget': false,
+        'is_budget': true,
       });
     }
 
@@ -201,7 +201,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                 if (hasOriginal && hasBudget)
                                   SwitchListTile(
                                     title: const Text(
-                                      'Хочу дешевле (реплика / аналог)',
+                                      'Хочу дешевле (аналог)',
                                     ),
                                     value: isBudgetSelected,
                                     onChanged: (v) {
@@ -228,7 +228,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       value: _selectedVariantIndex,
                                       isExpanded: true,
                                       decoration: const InputDecoration(
-                                        labelText: 'Выберите вариант копии',
+                                        labelText: 'Выберите вариант',
                                         border: OutlineInputBorder(),
                                       ),
                                       items: List.generate(_variants.length, (i) {
@@ -282,7 +282,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                               Text(
                                                 noOriginal
                                                     ? 'ОРИГИНАЛ ОТСУТСТВУЕТ В ПРАЙСЕ'
-                                                    : 'РЕПЛИКА / АНАЛОГ',
+                                                    : 'АНАЛОГ',
                                                 style: TextStyle(
                                                   fontWeight: FontWeight.bold,
                                                   color: cs.onErrorContainer,
