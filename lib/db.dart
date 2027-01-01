@@ -22,7 +22,7 @@ class DatabaseHelper {
     final path = join(await getDatabasesPath(), 'client_app.db');
     return openDatabase(
       path,
-      version: 6,
+      version: 7,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE users(
@@ -41,7 +41,7 @@ class DatabaseHelper {
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createServices(db);
         if (oldVersion < 3) await _createDisplayPricesLegacy(db);
-        if (oldVersion < 6) {
+        if (oldVersion < 7) {
           await db.execute('DROP TABLE IF EXISTS repair_prices');
           await db.execute('DROP TABLE IF EXISTS meta');
           await _createRepairPrices(db);
@@ -237,7 +237,7 @@ class DatabaseHelper {
 
     if (variants.isEmpty) {
       variants.add({
-        'label': 'Стандарт',
+        'label': 'Оригинал / Стандарт',
         'price': (rows.first['price'] as num).toDouble(),
         'is_budget': false,
       });
