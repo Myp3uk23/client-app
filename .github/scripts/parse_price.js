@@ -1,7 +1,7 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V14 ===');
+console.log('=== PARSER V15 ===');
 
 const CP1252_MAP = {
   0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
@@ -80,6 +80,7 @@ function sanitizeModel(str) {
   return str
     .replace(/[ÐÑðñ]/g, '')
     .replace(/\bLi\d+[A-Za-z0-9]+\b/gi, ' ')
+    .replace(/\b\d+\s*pin\b/gi, ' ')
     .replace(/[^A-Za-zА-Яа-яЁё0-9\s\/+\-\(\)]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -169,12 +170,8 @@ function groupFromTitle(title) {
   if (t.includes('аксессуар') || t.includes('оборудован') || t.includes('запчаст') || t.includes('ноутбук') || t.includes('инструмент') || t.includes('расходн')) {
     return '__reset__';
   }
-  if (t.includes('аккумулятор') || t.includes('батаре')) {
-    return 'battery';
-  }
-  if (t.includes('диспле')) {
-    return 'display';
-  }
+  if (t.includes('аккумулятор') || t.includes('батаре')) return 'battery';
+  if (t.includes('диспле')) return 'display';
   return null;
 }
 
@@ -185,6 +182,8 @@ function detectCategory(low, currentGroup) {
       low.includes('рамка под дисплей')) {
     return null;
   }
+
+  if (/\b\d+\s*pin\b/i.test(low)) return null;
 
   const isGlassOrTouchOnly =
     (low.includes('стекл') || low.includes('тачскрин')) &&
@@ -234,7 +233,7 @@ function detectVariant(rawName) {
   return { label: 'Аналог (стандарт)', is_budget: true, rank: 5 };
 }
 
-const CLEAN_WORDS = /(?<![\p{L}\p{N}])(?:amoled|oled|lcd|tft|incell|inc|ориг[а-яё]*|ор[^а-яёa-z0-9]{0,2}г|копи[а-яё]*|реплик[а-яё]*|аналог[а-яё]*|сервис[а-яё]*|съемн[а-яё]*|съёмн[а-яё]*|рамк[а-яё]*|тачскрин[а-яё]*|дисплей[а-яё]*|экран[а-яё]*|модул[а-яё]*|черн[а-яё]*|бел[а-яё]*|син[а-яё]*|красн[а-яё]*|зелен[а-яё]*|золот[а-яё]*|серебр[а-яё]*|сер[ыо][а-яё]*|графит[а-яё]*|титан[а-яё]*|фиолетов[а-яё]*|розов[а-яё]*|желт[а-яё]*|оранж[а-яё]*|голуб[а-яё]*|бирюзов[а-яё]*|бордов[а-яё]*|пурпурн[а-яё]*|black|white|blue|gold|silver|gray|grey|green|red|purple|pink|yellow|original|oem|copy|2uul|проклейк[а-яё]*|переклейк[а-яё]*|полировк[а-яё]*|реставрац[а-яё]*|чистк[а-яё]*|наклейк[а-яё]*|шт|100%\s*or|100%)(?![\p{L}\p{N}])/giu;
+const CLEAN_WORDS = /(?<![\p{L}\p{N}])(?:amoled|oled|lcd|tft|incell|inc|ориг[а-яё]*|ор[^а-яёa-z0-9]{0,2}г|копи[а-яё]*|реплик[а-яё]*|аналог[а-яё]*|сервис[а-яё]*|съемн[а-яё]*|съёмн[а-яё]*|рамк[а-яё]*|тачскрин[а-яё]*|дисплей[а-яё]*|экран[а-яё]*|модул[а-яё]*|черн[а-яё]*|бел[а-яё]*|син[а-яё]*|красн[а-яё]*|зелен[а-яё]*|золот[а-яё]*|серебр[а-яё]*|сер[ыо][а-яё]*|графит[а-яё]*|титан[а-яё]*|фиолетов[а-яё]*|розов[а-яё]*|желт[а-яё]*|оранж[а-яё]*|голуб[а-яё]*|бирюзов[а-яё]*|бордов[а-яё]*|пурпурн[а-яё]*|оникс[а-яё]*|black|white|blue|gold|silver|gray|grey|green|red|purple|pink|yellow|original|oem|copy|2uul|проклейк[а-яё]*|переклейк[а-яё]*|полировк[а-яё]*|реставрац[а-яё]*|чистк[а-яё]*|наклейк[а-яё]*|шт|100%\s*or|100%)(?![\p{L}\p{N}])/giu;
 
 function stripExtras(s) {
   return s
@@ -283,7 +282,7 @@ function expandAppleModel(text) {
     let m = cleanModelSegment(item);
     m = m.replace(/^iPhone\s*/i, '').trim();
     if (!m) continue;
-    if (/проклей|переклей|полиров|реставр|чистк|наклей|ламин|пресс/i.test(m)) continue;
+    if (/проклей|переклей|полиров|реставр|чистк|наклей|ламин|пресс|pin/i.test(m)) continue;
     cleaned.push('iPhone ' + m);
   }
 
@@ -507,6 +506,7 @@ function parseNames(rawName, currentGroup) {
 const groups = new Map();
 const samples = [];
 const rejectedSamples = [];
+const brandCounts = {};
 let pricedRows = 0;
 let acceptedRows = 0;
 let currentGroup = null;
@@ -542,7 +542,7 @@ for (let r = 0; r < rows.length; r++) {
 
   if (!parsedList.length) {
     const low = name.toLowerCase();
-    if (rejectedSamples.length < 25 && (
+    if (rejectedSamples.length < 30 && (
       low.includes('galaxy') ||
       low.includes('iphone') ||
       low.includes('honor') ||
@@ -551,7 +551,7 @@ for (let r = 0; r < rows.length; r++) {
       low.includes('amoled') ||
       low.includes('oled')
     )) {
-      rejectedSamples.push((currentGroup || 'null') + ' | ' + name.slice(0, 110));
+      rejectedSamples.push((currentGroup || 'null') + ' | ' + name.slice(0, 120));
     }
     continue;
   }
@@ -568,6 +568,8 @@ for (let r = 0; r < rows.length; r++) {
       label = 'Аналог (стандарт)';
       rank = 5;
     }
+
+    brandCounts[parsed.brand] = (brandCounts[parsed.brand] || 0) + 1;
 
     if (samples.length < 20) {
       samples.push(
@@ -655,6 +657,7 @@ for (const variants of groups.values()) {
 
 console.log('PRICED ROWS:', pricedRows);
 console.log('ACCEPTED ROWS:', acceptedRows);
+console.log('BRAND_COUNTS:', JSON.stringify(brandCounts));
 console.log('SAMPLES:', JSON.stringify(samples));
 console.log('REJECTED_SAMPLES:', JSON.stringify(rejectedSamples));
 console.log('FOUND ITEMS:', items.length);
@@ -664,8 +667,8 @@ if (items.length === 0) {
   items.push(
     {
       category: 'display',
-      brand: 'Apple',
-      model: 'iPhone 11',
+      brand: 'Samsung',
+      model: 'Galaxy A51 (A515F)',
       price: 4500,
       variants: [
         { label: 'Оригинал / Сервисный', price: 4500, is_budget: false },
@@ -675,11 +678,11 @@ if (items.length === 0) {
     },
     {
       category: 'battery',
-      brand: 'Apple',
-      model: 'iPhone 11',
-      price: 1200,
+      brand: 'Samsung',
+      model: 'Galaxy A52',
+      price: 1500,
       variants: [
-        { label: 'Оригинал / Сервисный', price: 1200, is_budget: false }
+        { label: 'Оригинал / Сервисный', price: 1500, is_budget: false }
       ]
     }
   );
