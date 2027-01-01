@@ -38,7 +38,8 @@ class Repository {
           .get(Uri.parse(_pricesUrl))
           .timeout(const Duration(seconds: 15));
       if (response.statusCode == 200) {
-        final ok = await _applyPricesJson(response.body, force: force);
+        final body = utf8.decode(response.bodyBytes);
+        final ok = await _applyPricesJson(body, force: force);
         if (ok) return;
       }
     } catch (_) {}
