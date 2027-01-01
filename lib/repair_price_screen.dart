@@ -19,6 +19,7 @@ class RepairPriceScreen extends StatefulWidget {
 class _RepairPriceScreenState extends State<RepairPriceScreen> {
   static const double _laborCost = 1500.0;
   static const double _minDisplayTotal = 2800.0;
+  static const double _minAnalogDisplayTotal = 2500.0;
 
   final _repo = Repository.instance;
 
@@ -105,10 +106,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     return '${v.toStringAsFixed(isWhole ? 0 : 2)} ₽';
   }
 
-  double _calcTotal(double partPrice) {
+  double _calcTotal(double partPrice, {required bool isBudget}) {
     final base = partPrice + _laborCost;
     if (widget.category == 'display') {
-      return math.max(base, _minDisplayTotal);
+      final minTotal = isBudget ? _minAnalogDisplayTotal : _minDisplayTotal;
+      return math.max(base, minTotal);
     }
     return base;
   }
@@ -124,8 +126,6 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
 
     final hasOriginal = _variants.any((v) => v['is_budget'] != true);
     final hasBudget = _variants.any((v) => v['is_budget'] == true);
-    final budgetVariants =
-        _variants.where((v) => v['is_budget'] == true).toList();
 
     final bool isBudgetSelected = selectedVariant?['is_budget'] == true;
     final bool noOriginal = _variants.isNotEmpty && !hasOriginal;
@@ -134,7 +134,16 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
         ? (selectedVariant['price'] as num).toDouble()
         : null;
 
-    final double? total = partPrice != null ? _calcTotal(partPrice) : null;
+    final double? total = partPrice != null
+        ? _calcTotal(partPrice, isBudget: isBudgetSelected)
+        : null;
+
+    final List<int> visibleIndices = [];
+    for (int i = 0; i < _variants.length; i++) {
+      final v = _variants[i];
+      final isB = v['is_budget'] == true;
+      if (isB == isBudgetSelected) visibleIndices.add(i);
+    }
 
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
@@ -211,12 +220,13 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                           : _variants.indexWhere(
                                               (x) => x['is_budget'] != true);
                                       if (idx >= 0) {
-                                        setState(() => _selectedVariantIndex = idx);
+                                        setState(
+                                          () => _selectedVariantIndex = idx,
+                                        );
                                       }
                                     },
                                   ),
-                                if (isBudgetSelected &&
-                                    budgetVariants.length > 1)
+                                if (visibleIndices.length > 1)
                                   Padding(
                                     padding: const EdgeInsets.fromLTRB(
                                       16,
@@ -231,11 +241,13 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                         labelText: 'Выберите вариант',
                                         border: OutlineInputBorder(),
                                       ),
-                                      items: List.generate(_variants.length, (i) {
+                                      items: visibleIndices.map((i) {
                                         final v = _variants[i];
-                                        if (v['is_budget'] != true) return null;
+                                        final vIsB =
+                                            v['is_budget'] == true;
                                         final vTotal = _calcTotal(
                                           (v['price'] as num).toDouble(),
+                                          isBudget: vIsB,
                                         );
                                         return DropdownMenuItem<int>(
                                           value: i,
@@ -244,12 +256,12 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         );
-                                      })
-                                          .whereType<DropdownMenuItem<int>>()
-                                          .toList(),
+                                      }).toList(),
                                       onChanged: (i) {
                                         if (i != null) {
-                                          setState(() => _selectedVariantIndex = i);
+                                          setState(
+                                            () => _selectedVariantIndex = i,
+                                          );
                                         }
                                       },
                                     ),
