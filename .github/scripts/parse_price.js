@@ -1,7 +1,7 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V8 ===');
+console.log('=== PARSER V9 ===');
 
 const CP1252_MAP = {
   0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
@@ -33,14 +33,11 @@ function fixText(s) {
       const next = s[i + 1];
       const nextCp = next.codePointAt(0);
 
-      // "Ñ▯" / "Ñ�" -> "р"
       if (nextCp === 0xFFFD || nextCp === 0x25AF) {
         out += (cp === 0xD1) ? 'р' : 'Р';
         i += 2;
         continue;
       }
-
-      // "Ð," (потерянный байт 0xB8 = "и")
       if (next === ',') {
         out += (cp === 0xD0) ? 'и' : 'ш';
         i += 2;
@@ -56,7 +53,6 @@ function fixText(s) {
       }
     }
 
-    // CP1251, ошибочно прочитанная как Latin-1 (только если нет русских букв в строке)
     if (cp >= 0x00C0 && cp <= 0x00FF && !/[а-яА-ЯёЁ]/.test(s)) {
       try {
         const dec = new TextDecoder('windows-1251').decode(Buffer.from([cp]));
@@ -77,7 +73,6 @@ function fixText(s) {
     i++;
   }
 
-  // Убираем оставшиеся артефакты Ð/Ñ (в моделях телефонов они не используются)
   return out.replace(/[ÐÑðñ]/g, '');
 }
 
@@ -88,6 +83,24 @@ function sanitizeModel(str) {
     .replace(/[^A-Za-zА-Яа-яЁё0-9\s\/+\-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function normalizeModel(str) {
+  let s = str;
+  // Убираем повтор бренда после слэша: "iPhone 12 / iPhone 12 Pro" -> "iPhone 12 / 12 Pro"
+  s = s.replace(
+    /\s*\/\s*(iPhone|Samsung|Galaxy|Xiaomi|Redmi|Honor|Huawei|Realme|OPPO|Vivo|Tecno|Infinix|Apple|Google|Pixel|OnePlus|Nokia|Motorola|Sony|Meizu|ZTE|Nothing)\s+/gi,
+    ' / '
+  );
+  s = s.replace(/\s*\/\s*/g, ' / ');
+  s = s.replace(/\s+/g, ' ').trim();
+
+  const parts = s.split(' / ').map(p => p.trim()).filter(Boolean);
+  const unique = [];
+  for (const p of parts) {
+    if (!unique.some(u => u.toLowerCase() === p.toLowerCase())) unique.push(p);
+  }
+  return unique.join(' / ');
 }
 
 const files = fs.readdirSync('.');
@@ -186,30 +199,29 @@ function detectCategory(low) {
 function detectVariant(rawName) {
   const low = rawName.toLowerCase();
 
-  // 1. Сначала проверяем оригинал/сервис/донор/OR
+  // Явный оригинал / сервис / донор / OR
   if (/ориг|ор[^а-яa-z0-9]{0,2}г|original|сервис|с\s+донора|донор|100%\s*or|\bor\b/i.test(rawName)) {
     return { label: 'Оригинал / Сервисный', is_budget: false };
   }
 
-  // 2. Реплики / аналоги
-  if (/incell|in-cell|\binc\b/i.test(low)) return { label: 'Реплика (INCELL)', is_budget: true };
-  if (/tft/i.test(low)) return { label: 'Реплика (TFT)', is_budget: true };
-  if (/lcd/i.test(low)) return { label: 'Реплика (LCD)', is_budget: true };
-  if (/amoled|oled/i.test(low)) return { label: 'Реплика (OLED)', is_budget: true };
-  if (/копи|реплик|аналог|эконом|неориг/i.test(rawName)) return { label: 'Реплика', is_budget: true };
+  if (/incell|in-cell|\binc\b/i.test(low)) return { label: 'Аналог (INCELL)', is_budget: true };
+  if (/tft/i.test(low)) return { label: 'Аналог (TFT)', is_budget: true };
+  if (/lcd/i.test(low)) return { label: 'Аналог (LCD)', is_budget: true };
+  if (/amoled|oled/i.test(low)) return { label: 'Аналог (OLED)', is_budget: true };
+  if (/копи|реплик|аналог|эконом|неориг/i.test(rawName)) return { label: 'Аналог', is_budget: true };
 
-  // 3. Без явных меток считаем стандартом/оригиналом
-  return { label: 'Оригинал / Стандарт', is_budget: false };
+  // Без явной метки — считаем аналогом (стандарт)
+  return { label: 'Аналог (стандарт)', is_budget: true };
 }
 
 function cleanModel(raw) {
-  return sanitizeModel(
-    raw
-      .split('+')[0]
-      .split(',')[0]
-      .replace(/\b(amoled|oled|lcd|tft|incell|\binc\b|ориг\w*|ор[^а-яa-z0-9]{0,2}г|копия|копи|реплик\w*|аналог\w*|сервис\w*|съемн\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт|100%\s*or|100%|\bor\b)\b/gi, ' ')
-      .replace(/\s*\/\s*/g, ' / ')
-  );
+  let s = raw
+    .split('+')[0]
+    .split(',')[0]
+    .replace(/\b(amoled|oled|lcd|tft|incell|\binc\b|ориг\w*|ор[^а-яa-z0-9]{0,2}г|копия|копи|реплик\w*|аналог\w*|сервис\w*|съемн\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт|100%\s*or|100%|\bor\b)\b/gi, ' ');
+  s = sanitizeModel(s);
+  s = normalizeModel(s);
+  return s;
 }
 
 function parseName(rawName) {
@@ -312,22 +324,22 @@ for (const variants of groups.values()) {
 
   let list = Array.from(dedupMap.values());
 
+  // Защита: если «оригинал» дешевле любого аналога — переводим его в аналог
+  const budgetPrices = list.filter(v => v.is_budget).map(v => v.price);
+  if (budgetPrices.length > 0) {
+    const minBudget = Math.min(...budgetPrices);
+    for (const v of list) {
+      if (!v.is_budget && v.price < minBudget) {
+        v.is_budget = true;
+        v.label = 'Аналог (стандарт)';
+      }
+    }
+  }
+
   list.sort((a, b) => {
     if (a.is_budget !== b.is_budget) return a.is_budget ? 1 : -1;
     return a.price - b.price;
   });
-
-  const labelCount = {};
-  for (const v of list) {
-    labelCount[v.label] = (labelCount[v.label] || 0) + 1;
-  }
-  const seen = {};
-  for (const v of list) {
-    if (labelCount[v.label] > 1) {
-      seen[v.label] = (seen[v.label] || 0) + 1;
-      v.label = v.label + ' #' + seen[v.label];
-    }
-  }
 
   const origs = list.filter(v => !v.is_budget);
   const buds = list.filter(v => v.is_budget).slice(0, 6);
@@ -359,7 +371,7 @@ if (items.length === 0) {
       price: 4500,
       variants: [
         { label: 'Оригинал / Сервисный', price: 4500, is_budget: false },
-        { label: 'Реплика (INCELL)', price: 1800, is_budget: true }
+        { label: 'Аналог (INCELL)', price: 1800, is_budget: true }
       ]
     },
     {
@@ -368,7 +380,7 @@ if (items.length === 0) {
       model: 'iPhone 11',
       price: 1200,
       variants: [
-        { label: 'Оригинал / Стандарт', price: 1200, is_budget: false }
+        { label: 'Оригинал / Сервисный', price: 1200, is_budget: false }
       ]
     }
   );
