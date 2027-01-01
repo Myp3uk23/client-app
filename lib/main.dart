@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'db.dart';
 import 'repository.dart';
@@ -6,8 +7,11 @@ import 'welcome_screen.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await DatabaseHelper.instance.db;
-  await Repository.instance.syncPrices();
+  await Repository.instance.syncBundledPrices();
   runApp(const MyApp());
+
+  // Фоновое обновление прайса из GitHub — не блокирует запуск
+  unawaited(Repository.instance.syncPrices());
 }
 
 class MyApp extends StatelessWidget {
