@@ -1,7 +1,7 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V7 ===');
+console.log('=== PARSER V8 ===');
 
 const CP1252_MAP = {
   0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
@@ -29,9 +29,24 @@ function fixText(s) {
     const ch = s[i];
     const cp = ch.codePointAt(0);
 
-    // UTF-8 кириллица, ошибочно прочитанная как CP1252 (Ð/Ñ + 0x80..0xBF)
     if ((cp === 0xD0 || cp === 0xD1) && i + 1 < s.length) {
       const next = s[i + 1];
+      const nextCp = next.codePointAt(0);
+
+      // "Ñ▯" / "Ñ�" -> "р"
+      if (nextCp === 0xFFFD || nextCp === 0x25AF) {
+        out += (cp === 0xD1) ? 'р' : 'Р';
+        i += 2;
+        continue;
+      }
+
+      // "Ð," (потерянный байт 0xB8 = "и")
+      if (next === ',') {
+        out += (cp === 0xD0) ? 'и' : 'ш';
+        i += 2;
+        continue;
+      }
+
       const b2 = charToByte(next);
       if (b2 >= 0x80 && b2 <= 0xBF) {
         const code = ((cp & 0x1F) << 6) | (b2 & 0x3F);
@@ -39,18 +54,10 @@ function fixText(s) {
         i += 2;
         continue;
       }
-      // Случай, когда 0x80 («€») превратился в ▯ (U+FFFD)
-      if (next === '\uFFFD' || next === '\u25AF') {
-        if (cp === 0xD1) {
-          out += 'р';
-        }
-        i += 2;
-        continue;
-      }
     }
 
-    // CP1251, ошибочно прочитанная как Latin-1/CP1252 (À-ÿ)
-    if (cp >= 0x00C0 && cp <= 0x00FF) {
+    // CP1251, ошибочно прочитанная как Latin-1 (только если нет русских букв в строке)
+    if (cp >= 0x00C0 && cp <= 0x00FF && !/[а-яА-ЯёЁ]/.test(s)) {
       try {
         const dec = new TextDecoder('windows-1251').decode(Buffer.from([cp]));
         if (dec && /[а-яА-ЯёЁ]/.test(dec)) {
@@ -61,8 +68,7 @@ function fixText(s) {
       } catch (e) {}
     }
 
-    // Выкидываем нечитаемые/управляющие символы
-    if (cp === 0xFFFD || cp === 0x25AF || (cp < 32 && cp !== 9 && cp !== 10 && cp !== 13)) {
+    if (cp === 0xFFFD || cp === 0x25AF || cp === 0x00A4 || (cp < 32 && cp !== 9 && cp !== 10 && cp !== 13)) {
       i++;
       continue;
     }
@@ -71,12 +77,14 @@ function fixText(s) {
     i++;
   }
 
-  return out;
+  // Убираем оставшиеся артефакты Ð/Ñ (в моделях телефонов они не используются)
+  return out.replace(/[ÐÑðñ]/g, '');
 }
 
 function sanitizeModel(str) {
-  // Оставляем только латиницу, кириллицу, цифры и базовые разделители
   return str
+    .replace(/[ÐÑðñ]/g, '')
+    .replace(/\bLi\d+[A-Za-z0-9]+\b/gi, ' ')
     .replace(/[^A-Za-zА-Яа-яЁё0-9\s\/+\-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -90,7 +98,7 @@ if (!file) {
 }
 console.log('FILE:', file);
 
-const wb = XLSX.readFile(file, { codepage: 1251 });
+const wb = XLSX.readFile(file);
 const sheet = wb.Sheets[wb.SheetNames[0]];
 const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null });
 console.log('ROWS:', rows.length);
@@ -178,28 +186,20 @@ function detectCategory(low) {
 function detectVariant(rawName) {
   const low = rawName.toLowerCase();
 
-  const isOrig = /ориг|original|сервис|с донора|донор|100%\s*or/i.test(rawName);
-  if (isOrig) {
+  // 1. Сначала проверяем оригинал/сервис/донор/OR
+  if (/ориг|ор[^а-яa-z0-9]{0,2}г|original|сервис|с\s+донора|донор|100%\s*or|\bor\b/i.test(rawName)) {
     return { label: 'Оригинал / Сервисный', is_budget: false };
   }
 
-  if (/incell|in-cell|\binc\b/i.test(low)) {
-    return { label: 'Реплика (INCELL)', is_budget: true };
-  }
-  if (/tft/i.test(low)) {
-    return { label: 'Реплика (TFT)', is_budget: true };
-  }
-  if (/lcd/i.test(low)) {
-    return { label: 'Реплика (LCD)', is_budget: true };
-  }
-  if (/amoled|oled/i.test(low)) {
-    return { label: 'Реплика (OLED)', is_budget: true };
-  }
-  if (/копия|копи|реплик|аналог|эконом|неориг/i.test(rawName)) {
-    return { label: 'Реплика', is_budget: true };
-  }
+  // 2. Реплики / аналоги
+  if (/incell|in-cell|\binc\b/i.test(low)) return { label: 'Реплика (INCELL)', is_budget: true };
+  if (/tft/i.test(low)) return { label: 'Реплика (TFT)', is_budget: true };
+  if (/lcd/i.test(low)) return { label: 'Реплика (LCD)', is_budget: true };
+  if (/amoled|oled/i.test(low)) return { label: 'Реплика (OLED)', is_budget: true };
+  if (/копи|реплик|аналог|эконом|неориг/i.test(rawName)) return { label: 'Реплика', is_budget: true };
 
-  return { label: 'Стандарт', is_budget: false };
+  // 3. Без явных меток считаем стандартом/оригиналом
+  return { label: 'Оригинал / Стандарт', is_budget: false };
 }
 
 function cleanModel(raw) {
@@ -207,7 +207,7 @@ function cleanModel(raw) {
     raw
       .split('+')[0]
       .split(',')[0]
-      .replace(/\b(amoled|oled|lcd|tft|incell|\binc\b|ориг\w*|копия|копи|реплик\w*|аналог\w*|сервис\w*|съемн\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт|100%\s*or|100%|\bor\b)\b/gi, ' ')
+      .replace(/\b(amoled|oled|lcd|tft|incell|\binc\b|ориг\w*|ор[^а-яa-z0-9]{0,2}г|копия|копи|реплик\w*|аналог\w*|сервис\w*|съемн\w*|черн\w*|бел\w*|син\w*|золот\w*|серебр\w*|шт|100%\s*or|100%|\bor\b)\b/gi, ' ')
       .replace(/\s*\/\s*/g, ' / ')
   );
 }
@@ -312,13 +312,11 @@ for (const variants of groups.values()) {
 
   let list = Array.from(dedupMap.values());
 
-  // Сортируем: сначала оригиналы по цене, потом бюджетные по возрастанию
   list.sort((a, b) => {
     if (a.is_budget !== b.is_budget) return a.is_budget ? 1 : -1;
     return a.price - b.price;
   });
 
-  // Если одинаковых подписей несколько с разными ценами — добавим номер
   const labelCount = {};
   for (const v of list) {
     labelCount[v.label] = (labelCount[v.label] || 0) + 1;
@@ -331,7 +329,6 @@ for (const variants of groups.values()) {
     }
   }
 
-  // Ограничим до 8 вариантов (1-2 оригинала + до 6 копий)
   const origs = list.filter(v => !v.is_budget);
   const buds = list.filter(v => v.is_budget).slice(0, 6);
   list = [...origs.slice(0, 2), ...buds];
@@ -362,8 +359,7 @@ if (items.length === 0) {
       price: 4500,
       variants: [
         { label: 'Оригинал / Сервисный', price: 4500, is_budget: false },
-        { label: 'Реплика (INCELL)', price: 1800, is_budget: true },
-        { label: 'Реплика (OLED)', price: 2600, is_budget: true }
+        { label: 'Реплика (INCELL)', price: 1800, is_budget: true }
       ]
     },
     {
@@ -372,7 +368,7 @@ if (items.length === 0) {
       model: 'iPhone 11',
       price: 1200,
       variants: [
-        { label: 'Стандарт', price: 1200, is_budget: false }
+        { label: 'Оригинал / Стандарт', price: 1200, is_budget: false }
       ]
     }
   );
