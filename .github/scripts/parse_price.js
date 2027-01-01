@@ -1,7 +1,7 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V11 ===');
+console.log('=== PARSER V12 ===');
 
 const CP1252_MAP = {
   0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
@@ -155,7 +155,9 @@ const BAD_COMMON = [
   'зарядн', 'блок питания', 'кабель', 'шнур', 'гарнитур', 'наушник',
   'bluetooth', 'колонк', 'часы', 'браслет', 'робот', 'пылесос',
   'ноутбук', 'самокат', 'чехол', 'держател', 'монопод', 'селфи',
-  'тачскрин', 'поляриз', '2uul'
+  'тачскрин', 'поляриз', '2uul',
+  'проклейк', 'переклейк', 'полировк', 'реставрац', 'чистк', 'наклейк',
+  'ламин', 'вакуумн', 'пресс', 'услуг', 'работ'
 ];
 
 const BAD_BATTERY = [
@@ -205,7 +207,7 @@ function detectVariant(rawName) {
   return { label: 'Аналог (стандарт)', is_budget: true, rank: 5 };
 }
 
-const CLEAN_WORDS = /(?<![\p{L}\p{N}])(?:amoled|oled|lcd|tft|incell|inc|ориг[а-яё]*|ор[^а-яёa-z0-9]{0,2}г|копи[а-яё]*|реплик[а-яё]*|аналог[а-яё]*|сервис[а-яё]*|съемн[а-яё]*|съёмн[а-яё]*|рамк[а-яё]*|тачскрин[а-яё]*|дисплей[а-яё]*|экран[а-яё]*|модул[а-яё]*|черн[а-яё]*|бел[а-яё]*|син[а-яё]*|красн[а-яё]*|зелен[а-яё]*|золот[а-яё]*|серебр[а-яё]*|сер[ыо][а-яё]*|графит[а-яё]*|титан[а-яё]*|фиолетов[а-яё]*|розов[а-яё]*|желт[а-яё]*|оранж[а-яё]*|голуб[а-яё]*|бирюзов[а-яё]*|бордов[а-яё]*|пурпурн[а-яё]*|black|white|blue|gold|silver|gray|grey|green|red|purple|pink|yellow|original|oem|copy|2uul|шт|100%\s*or|100%)(?![\p{L}\p{N}])/giu;
+const CLEAN_WORDS = /(?<![\p{L}\p{N}])(?:amoled|oled|lcd|tft|incell|inc|ориг[а-яё]*|ор[^а-яёa-z0-9]{0,2}г|копи[а-яё]*|реплик[а-яё]*|аналог[а-яё]*|сервис[а-яё]*|съемн[а-яё]*|съёмн[а-яё]*|рамк[а-яё]*|тачскрин[а-яё]*|дисплей[а-яё]*|экран[а-яё]*|модул[а-яё]*|черн[а-яё]*|бел[а-яё]*|син[а-яё]*|красн[а-яё]*|зелен[а-яё]*|золот[а-яё]*|серебр[а-яё]*|сер[ыо][а-яё]*|графит[а-яё]*|титан[а-яё]*|фиолетов[а-яё]*|розов[а-яё]*|желт[а-яё]*|оранж[а-яё]*|голуб[а-яё]*|бирюзов[а-яё]*|бордов[а-яё]*|пурпурн[а-яё]*|black|white|blue|gold|silver|gray|grey|green|red|purple|pink|yellow|original|oem|copy|2uul|проклейк[а-яё]*|переклейк[а-яё]*|полировк[а-яё]*|реставрац[а-яё]*|чистк[а-яё]*|наклейк[а-яё]*|шт|100%\s*or|100%)(?![\p{L}\p{N}])/giu;
 
 function stripExtras(s) {
   return s
@@ -224,14 +226,47 @@ function cleanModelSegment(raw) {
 }
 
 function expandAppleModel(text) {
-  const parts = text.split(/[\/,]/).map(s => s.trim()).filter(Boolean);
+  const chunks = text.split('/').map(s => s.trim()).filter(Boolean);
   const out = [];
-  for (let p of parts) {
-    p = p.replace(/^(?:Apple\s+)?(?:iPhone\s+)?/i, '').trim();
-    if (!p) continue;
-    out.push('iPhone ' + p);
+  let sawIphone = false;
+
+  for (const chunk of chunks) {
+    const m = chunk.match(/iPhone\s*(.*)$/i);
+    if (m) {
+      sawIphone = true;
+      let suffix = m[1].trim();
+      suffix = suffix.replace(/\b(?:pro|max|mini|plus|se|e)\b/gi, (w) => w); // оставляем как есть
+      if (suffix) {
+        out.push('iPhone ' + suffix);
+      }
+    } else if (sawIphone) {
+      // Часть вида "XS" после слэша в "iPhone X / XS"
+      const suffix = chunk.trim();
+      if (suffix && /^[A-Za-z0-9\s\+]+$/.test(suffix) && suffix.length <= 24) {
+        out.push('iPhone ' + suffix);
+      }
+    }
   }
-  return out.length ? out : [text];
+
+  const cleaned = [];
+  for (const item of out) {
+    let m = cleanModelSegment(item);
+    m = m.replace(/^iPhone\s*/i, '').trim();
+    if (!m) continue;
+    if (/проклей|переклей|полиров|реставр|чистк|наклей|ламин|пресс/i.test(m)) continue;
+    cleaned.push('iPhone ' + m);
+  }
+
+  const seen = new Set();
+  const unique = [];
+  for (const c of cleaned) {
+    const k = c.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      unique.push(c);
+    }
+  }
+  return unique;
 }
 
 function expandSamsungModel(text) {
@@ -370,11 +405,8 @@ function parseNames(rawName) {
 
   if (primaryBrand === 'Apple') {
     const models = expandAppleModel(text);
-    for (const mRaw of models) {
-      const m = cleanModelSegment(mRaw);
-      if (!m) continue;
-      const model = /^iPhone\b/i.test(m) ? m : 'iPhone ' + m;
-      if (model.length < 6) continue;
+    for (const model of models) {
+      if (!model || model.length < 6) continue;
       results.push({
         category,
         brand: 'Apple',
@@ -468,7 +500,6 @@ for (let r = 0; r < rows.length; r++) {
     let label = parsed.variant_label;
     let rank = parsed.rank;
 
-    // Защита: слишком дешёвый «оригинал» для дисплея — на самом деле аналог/копия
     if (parsed.category === 'display' && !is_budget && price < 1800) {
       is_budget = true;
       label = 'Аналог (стандарт)';
