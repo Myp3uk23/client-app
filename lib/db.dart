@@ -257,14 +257,18 @@ class DatabaseHelper {
     String brand,
   ) async {
     final database = await db;
-    final models = await database.query(
+    final rows = await database.query(
       'repair_prices',
       where: 'category = ? AND brand = ?',
       whereArgs: [category, brand],
     );
+    // Копируем в новый изменяемый список — это и лечит поломку выбора модели
+    final models = rows
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
     models.sort((a, b) => _naturalCompare(
-          a['model'] as String,
-          b['model'] as String,
+          (a['model'] ?? '').toString(),
+          (b['model'] ?? '').toString(),
         ));
     return models;
   }
