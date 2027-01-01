@@ -1,7 +1,7 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V13 ===');
+console.log('=== PARSER V14 ===');
 
 const CP1252_MAP = {
   0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
@@ -148,14 +148,14 @@ const BRANDS = [
 
 const BAD_COMMON = [
   'плат', 'контроллер', 'bms', 'программатор', 'jcid', 'шлейф',
-  'разъем', 'разъём', 'клемм', 'паяльн', 'стекл', 'пленк', 'плёнк',
+  'разъем', 'разъём', 'клемм', 'паяльн', 'пленк', 'плёнк',
   'кнопк', 'скотч', 'инструмент', 'станция', 'анализатор', 'ламп',
   'корпус', 'крышк', 'камер', 'динамик', 'speaker', 'buzzer', 'микрофон',
   'вибро', 'повербанк', 'павербанк', 'power bank', 'сзу', 'азу',
   'зарядн', 'блок питания', 'кабель', 'шнур', 'гарнитур', 'наушник',
   'bluetooth', 'колонк', 'часы', 'браслет', 'робот', 'пылесос',
   'ноутбук', 'самокат', 'чехол', 'держател', 'монопод', 'селфи',
-  'тачскрин', 'поляриз', '2uul',
+  'поляриз', '2uul',
   'проклейк', 'переклейк', 'полировк', 'реставрац', 'чистк', 'наклейк'
 ];
 
@@ -164,13 +164,34 @@ const BAD_BATTERY = [
   'мизинчиков', 'varcore', 'gp 1000', 'робот', 'пылесос'
 ];
 
-function detectCategory(low) {
+function groupFromTitle(title) {
+  const t = title.toLowerCase();
+  if (t.includes('аксессуар') || t.includes('оборудован') || t.includes('запчаст') || t.includes('ноутбук') || t.includes('инструмент') || t.includes('расходн')) {
+    return '__reset__';
+  }
+  if (t.includes('аккумулятор') || t.includes('батаре')) {
+    return 'battery';
+  }
+  if (t.includes('диспле')) {
+    return 'display';
+  }
+  return null;
+}
+
+function detectCategory(low, currentGroup) {
   if (low.startsWith('рамк') ||
       low.includes('рамка дисплея') ||
       low.includes('рамка для дисплея') ||
       low.includes('рамка под дисплей')) {
     return null;
   }
+
+  const isGlassOrTouchOnly =
+    (low.includes('стекл') || low.includes('тачскрин')) &&
+    !low.includes('дисплей') &&
+    !low.includes('модуль');
+
+  if (isGlassOrTouchOnly) return null;
   if (BAD_COMMON.some(w => low.includes(w))) return null;
 
   if (low.includes('акб') || low.includes('аккумулятор') || low.includes('аккумуляторная батарея')) {
@@ -181,6 +202,13 @@ function detectCategory(low) {
   if (low.includes('дисплей')) return 'display';
   if (low.includes('модуль') && (low.includes('amoled') || low.includes('oled') || low.includes('lcd'))) {
     return 'display';
+  }
+
+  if (currentGroup === 'display' || currentGroup === 'battery') {
+    if (currentGroup === 'battery' && BAD_BATTERY.some(w => low.includes(w))) return null;
+    if (low.includes('стекл') && !low.includes('дисплей')) return null;
+    if (low.includes('тачскрин') && !low.includes('дисплей')) return null;
+    return currentGroup;
   }
 
   return null;
@@ -383,11 +411,11 @@ function expandGenericModel(primaryBrand, text) {
   return unique.length ? unique : [{ brand: primaryBrand, model: text }];
 }
 
-function parseNames(rawName) {
+function parseNames(rawName, currentGroup) {
   const name = fixText(rawName).trim();
   const low = name.toLowerCase();
 
-  const category = detectCategory(low);
+  const category = detectCategory(low, currentGroup);
   if (!category) return [];
 
   const variant = detectVariant(name);
@@ -478,14 +506,14 @@ function parseNames(rawName) {
 
 const groups = new Map();
 const samples = [];
+const rejectedSamples = [];
 let pricedRows = 0;
 let acceptedRows = 0;
+let currentGroup = null;
 
 for (let r = 0; r < rows.length; r++) {
   const row = rows[r] || [];
   const price = toNum(row[priceCol]);
-  if (price <= 0) continue;
-  pricedRows++;
 
   let name = '';
   for (let c = 0; c < priceCol && c < row.length; c++) {
@@ -497,10 +525,37 @@ for (let r = 0; r < rows.length; r++) {
       }
     }
   }
+
+  if (price <= 0) {
+    if (name.length >= 3 && name.length <= 60) {
+      const grp = groupFromTitle(name);
+      if (grp === '__reset__') currentGroup = null;
+      else if (grp) currentGroup = grp;
+    }
+    continue;
+  }
+
+  pricedRows++;
   if (name.length < 5) continue;
 
-  const parsedList = parseNames(name);
-  if (!parsedList.length) continue;
+  const parsedList = parseNames(name, currentGroup);
+
+  if (!parsedList.length) {
+    const low = name.toLowerCase();
+    if (rejectedSamples.length < 25 && (
+      low.includes('galaxy') ||
+      low.includes('iphone') ||
+      low.includes('honor') ||
+      low.includes('redmi') ||
+      low.includes('a515') ||
+      low.includes('amoled') ||
+      low.includes('oled')
+    )) {
+      rejectedSamples.push((currentGroup || 'null') + ' | ' + name.slice(0, 110));
+    }
+    continue;
+  }
+
   acceptedRows++;
 
   for (const parsed of parsedList) {
@@ -514,7 +569,7 @@ for (let r = 0; r < rows.length; r++) {
       rank = 5;
     }
 
-    if (samples.length < 15) {
+    if (samples.length < 20) {
       samples.push(
         parsed.category + ' | ' + parsed.brand + ' | ' + parsed.model + ' | ' + label + ' | ' + price
       );
@@ -601,6 +656,7 @@ for (const variants of groups.values()) {
 console.log('PRICED ROWS:', pricedRows);
 console.log('ACCEPTED ROWS:', acceptedRows);
 console.log('SAMPLES:', JSON.stringify(samples));
+console.log('REJECTED_SAMPLES:', JSON.stringify(rejectedSamples));
 console.log('FOUND ITEMS:', items.length);
 
 if (items.length === 0) {
