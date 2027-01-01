@@ -1,7 +1,7 @@
 const fs = require('fs');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V12 ===');
+console.log('=== PARSER V13 ===');
 
 const CP1252_MAP = {
   0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
@@ -156,8 +156,7 @@ const BAD_COMMON = [
   'bluetooth', 'колонк', 'часы', 'браслет', 'робот', 'пылесос',
   'ноутбук', 'самокат', 'чехол', 'держател', 'монопод', 'селфи',
   'тачскрин', 'поляриз', '2uul',
-  'проклейк', 'переклейк', 'полировк', 'реставрац', 'чистк', 'наклейк',
-  'ламин', 'вакуумн', 'пресс', 'услуг', 'работ'
+  'проклейк', 'переклейк', 'полировк', 'реставрац', 'чистк', 'наклейк'
 ];
 
 const BAD_BATTERY = [
@@ -234,16 +233,19 @@ function expandAppleModel(text) {
     const m = chunk.match(/iPhone\s*(.*)$/i);
     if (m) {
       sawIphone = true;
-      let suffix = m[1].trim();
-      suffix = suffix.replace(/\b(?:pro|max|mini|plus|se|e)\b/gi, (w) => w); // оставляем как есть
-      if (suffix) {
+      let suffix = cleanModelSegment(m[1]);
+      if (suffix) out.push('iPhone ' + suffix);
+    } else if (sawIphone) {
+      const suffix = cleanModelSegment(chunk);
+      if (suffix && suffix.length <= 24) {
         out.push('iPhone ' + suffix);
       }
-    } else if (sawIphone) {
-      // Часть вида "XS" после слэша в "iPhone X / XS"
-      const suffix = chunk.trim();
-      if (suffix && /^[A-Za-z0-9\s\+]+$/.test(suffix) && suffix.length <= 24) {
-        out.push('iPhone ' + suffix);
+    } else {
+      const c = cleanModelSegment(chunk);
+      if (/^Apple\b/i.test(c)) {
+        sawIphone = true;
+        const rest = c.replace(/^Apple\s+/i, '').trim();
+        if (rest) out.push('iPhone ' + rest);
       }
     }
   }
@@ -306,17 +308,29 @@ function expandSamsungModel(text) {
   return [cleanText];
 }
 
+function stripBrandPrefix(str, brandAlias) {
+  const escaped = brandAlias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp('^' + escaped + '\\s+', 'i');
+  return str.replace(re, '').trim();
+}
+
 function expandGenericModel(primaryBrand, text) {
-  if (!text.includes('/')) return [{ brand: primaryBrand, model: text }];
+  if (!text.includes('/')) {
+    const cleaned = stripBrandPrefix(text, primaryBrand);
+    return [{ brand: primaryBrand, model: cleaned || text }];
+  }
 
   const parts = text.split('/').map(s => s.trim()).filter(Boolean);
-  if (parts.length <= 1) return [{ brand: primaryBrand, model: text }];
+  if (parts.length <= 1) {
+    const cleaned = stripBrandPrefix(text, primaryBrand);
+    return [{ brand: primaryBrand, model: cleaned || text }];
+  }
 
   let familyPrefix = '';
-  if (/^Redmi\b/i.test(parts[0])) familyPrefix = 'Redmi ';
-  else if (/^POCO\b/i.test(parts[0])) familyPrefix = 'POCO ';
-  else if (/^Galaxy\b/i.test(parts[0])) familyPrefix = 'Galaxy ';
-  else if (primaryBrand === 'Xiaomi' && /^Note\b/i.test(parts[0])) familyPrefix = 'Note ';
+  if (/\bRedmi\b/i.test(parts[0])) familyPrefix = 'Redmi ';
+  else if (/\bPOCO\b/i.test(parts[0])) familyPrefix = 'POCO ';
+  else if (/\bGalaxy\b/i.test(parts[0])) familyPrefix = 'Galaxy ';
+  else if (primaryBrand === 'Xiaomi' && /\bNote\b/i.test(parts[0])) familyPrefix = 'Note ';
 
   const results = [];
   let currentBrand = primaryBrand;
@@ -338,8 +352,7 @@ function expandGenericModel(primaryBrand, text) {
       brand = foundBrand.brand;
       const aliasLow = foundBrand.alias.toLowerCase();
       if (!['iphone', 'galaxy', 'pixel'].includes(aliasLow)) {
-        const re = new RegExp('^' + foundBrand.alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*', 'i');
-        seg = seg.replace(re, '').trim();
+        seg = stripBrandPrefix(seg, foundBrand.alias);
       }
       currentBrand = brand;
     } else {
@@ -352,11 +365,6 @@ function expandGenericModel(primaryBrand, text) {
           seg = familyPrefix + seg;
         }
       }
-    }
-
-    if ((brand === 'Honor' || brand === 'Huawei') &&
-        new RegExp('^' + brand + '\\s+', 'i').test(seg)) {
-      seg = seg.replace(new RegExp('^' + brand + '\\s+', 'i'), '');
     }
 
     if (seg) results.push({ brand, model: seg });
