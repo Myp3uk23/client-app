@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'repository.dart';
+import 'supplier_service.dart';
 
 class RepairPriceScreen extends StatefulWidget {
   final String category;
@@ -21,20 +22,36 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
   static const double _minDisplayTotal = 2800.0;
   static const double _minAnalogDisplayTotal = 2500.0;
 
+  // Временно отключаем Apple в выборе марки
+  static const Set<String> _disabledBrands = {'Apple'};
+
   final _repo = Repository.instance;
+  final _modelSearchController = TextEditingController();
 
   List<String> _brands = [];
   List<Map<String, dynamic>> _models = [];
+  List<Map<String, dynamic>> _filteredModels = [];
+
   String? _selectedBrand;
+  String? _selectedModelId;
   String? _selectedModel;
   List<Map<String, dynamic>> _variants = [];
   int _selectedVariantIndex = 0;
   bool _loading = true;
+  bool _searchingSupplier = false;
 
   @override
   void initState() {
     super.initState();
+    _modelSearchController.addListener(_applyModelFilter);
     _loadBrands();
+  }
+
+  @override
+  void dispose() {
+    _modelSearchController.removeListener(_applyModelFilter);
+    _modelSearchController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadBrands() async {
@@ -46,22 +63,42 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     });
   }
 
+  void _applyModelFilter() {
+    final q = _modelSearchController.text.trim().toLowerCase();
+    if (q.isEmpty) {
+      setState(() => _filteredModels = List.of(_models));
+      return;
+    }
+    final filtered = _models.where((m) {
+      final model = (m['model'] ?? '').toString().toLowerCase();
+      return model.contains(q);
+    }).toList();
+    setState(() => _filteredModels = filtered);
+  }
+
   Future<void> _onBrandChanged(String? brand) async {
     if (brand == null) return;
     setState(() {
       _selectedBrand = brand;
+      _selectedModelId = null;
       _selectedModel = null;
       _models = [];
+      _filteredModels = [];
       _variants = [];
       _selectedVariantIndex = 0;
+      _modelSearchController.clear();
     });
     final models = await _repo.getRepairModels(widget.category, brand);
     if (!mounted) return;
-    setState(() => _models = models);
+    setState(() {
+      _models = models;
+      _filteredModels = List.of(models);
+    });
   }
 
   Future<void> _onModelChanged(String? modelId) async {
     if (modelId == null || _selectedBrand == null) return;
+
     final modelRow = _models.firstWhere(
       (m) => m['id'].toString() == modelId,
       orElse: () => {},
@@ -95,10 +132,50 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     if (defaultIndex < 0) defaultIndex = 0;
 
     setState(() {
+      _selectedModelId = modelId;
       _selectedModel = modelName;
       _variants = variants;
       _selectedVariantIndex = defaultIndex;
+      _modelSearchController.clear();
+      _filteredModels = List.of(_models);
     });
+  }
+
+  Future<void> _searchSupplier() async {
+    if (_searchingSupplier) return;
+    if (_selectedBrand == null || _selectedModel == null) {
+      _show('Сначала выберите модель');
+      return;
+    }
+
+    setState(() => _searchingSupplier = true);
+    try {
+      final result = await SupplierService.instance.search(
+        category: widget.category,
+        brand: _selectedBrand!,
+        model: _selectedModel!,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Поиск у поставщика'),
+          content: Text(result.message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Закрыть'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _searchingSupplier = false);
+    }
+  }
+
+  void _show(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   String _fmt(num v) {
@@ -145,6 +222,12 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       if (isB == isBudgetSelected) visibleIndices.add(i);
     }
 
+    final dropdownValue =
+        (_selectedModelId != null &&
+                _filteredModels.any((m) => m['id'].toString() == _selectedModelId))
+            ? _selectedModelId
+            : null;
+
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
       body: Padding(
@@ -167,38 +250,73 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                           decoration: const InputDecoration(
                             border: OutlineInputBorder(),
                           ),
-                          items: _brands
-                              .map((b) => DropdownMenuItem(
-                                    value: b,
-                                    child: Text(
-                                      b,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ))
-                              .toList(),
-                          onChanged: _onBrandChanged,
+                          items: _brands.map((b) {
+                            final disabled = _disabledBrands.contains(b);
+                            return DropdownMenuItem<String>(
+                              value: b,
+                              enabled: !disabled,
+                              child: Text(
+                                disabled ? '$b (временно недоступно)' : b,
+                                overflow: TextOverflow.ellipsis,
+                                style: disabled
+                                    ? TextStyle(color: cs.onSurface.withOpacity(0.4))
+                                    : null,
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: (v) {
+                            if (v == null) return;
+                            if (_disabledBrands.contains(v)) return;
+                            _onBrandChanged(v);
+                          },
                         ),
                         const SizedBox(height: 16),
-                        const Text('Выберите модель:'),
-                        const SizedBox(height: 8),
-                        DropdownButtonFormField<String>(
-                          value: null,
-                          key: ValueKey(_selectedBrand),
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            border: OutlineInputBorder(),
+                        if (_selectedBrand != null) ...[
+                          const Text('Поиск модели:'),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _modelSearchController,
+                            decoration: InputDecoration(
+                              border: const OutlineInputBorder(),
+                              prefixIcon: const Icon(Icons.search),
+                              hintText: 'Например: A51, Redmi Note, Spark',
+                              suffixIcon: _modelSearchController.text.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.clear),
+                                      onPressed: () {
+                                        _modelSearchController.clear();
+                                      },
+                                    )
+                                  : null,
+                            ),
                           ),
-                          items: _models
-                              .map((m) => DropdownMenuItem(
-                                    value: m['id'].toString(),
-                                    child: Text(
-                                      m['model'] as String,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ))
-                              .toList(),
-                          onChanged: _models.isEmpty ? null : _onModelChanged,
-                        ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _filteredModels.isEmpty
+                                ? 'Ничего не найдено'
+                                : 'Найдено моделей: ${_filteredModels.length}',
+                            style: TextStyle(color: cs.onSurfaceVariant),
+                          ),
+                          const SizedBox(height: 8),
+                          DropdownButtonFormField<String>(
+                            value: dropdownValue,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              border: OutlineInputBorder(),
+                              labelText: 'Выберите модель',
+                            ),
+                            items: _filteredModels
+                                .map((m) => DropdownMenuItem(
+                                      value: m['id'].toString(),
+                                      child: Text(
+                                        m['model'] as String,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ))
+                                .toList(),
+                            onChanged: _filteredModels.isEmpty ? null : _onModelChanged,
+                          ),
+                        ],
                         const SizedBox(height: 24),
                         if (_selectedModel != null &&
                             selectedVariant != null &&
@@ -209,9 +327,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                               children: [
                                 if (hasOriginal && hasBudget)
                                   SwitchListTile(
-                                    title: const Text(
-                                      'Хочу дешевле (аналог)',
-                                    ),
+                                    title: const Text('Хочу дешевле (аналог)'),
                                     value: isBudgetSelected,
                                     onChanged: (v) {
                                       final idx = v
@@ -220,20 +336,13 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                           : _variants.indexWhere(
                                               (x) => x['is_budget'] != true);
                                       if (idx >= 0) {
-                                        setState(
-                                          () => _selectedVariantIndex = idx,
-                                        );
+                                        setState(() => _selectedVariantIndex = idx);
                                       }
                                     },
                                   ),
                                 if (visibleIndices.length > 1)
                                   Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      0,
-                                      16,
-                                      8,
-                                    ),
+                                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                                     child: DropdownButtonFormField<int>(
                                       value: _selectedVariantIndex,
                                       isExpanded: true,
@@ -243,8 +352,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       ),
                                       items: visibleIndices.map((i) {
                                         final v = _variants[i];
-                                        final vIsB =
-                                            v['is_budget'] == true;
+                                        final vIsB = v['is_budget'] == true;
                                         final vTotal = _calcTotal(
                                           (v['price'] as num).toDouble(),
                                           isBudget: vIsB,
@@ -259,18 +367,14 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       }).toList(),
                                       onChanged: (i) {
                                         if (i != null) {
-                                          setState(
-                                            () => _selectedVariantIndex = i,
-                                          );
+                                          setState(() => _selectedVariantIndex = i);
                                         }
                                       },
                                     ),
                                   ),
                                 if (isBudgetSelected || noOriginal)
                                   Container(
-                                    margin: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                    ),
+                                    margin: const EdgeInsets.symmetric(horizontal: 16),
                                     padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(
                                       color: cs.errorContainer,
@@ -278,8 +382,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                      crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Icon(
                                           Icons.warning_amber_rounded,
@@ -288,8 +391,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
+                                            crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
                                                 noOriginal
@@ -320,8 +422,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                 Padding(
                                   padding: const EdgeInsets.all(16),
                                   child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         '$_selectedBrand $_selectedModel',
@@ -340,8 +441,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       ),
                                       const Divider(height: 24),
                                       Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
                                           Expanded(
                                             child: Text(
@@ -367,6 +467,18 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                 ),
                               ],
                             ),
+                          ),
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            onPressed: _searchingSupplier ? null : _searchSupplier,
+                            icon: _searchingSupplier
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.travel_explore),
+                            label: const Text('Не нашли / нужно другое качество? Поиск у поставщика'),
                           ),
                         ],
                       ],
