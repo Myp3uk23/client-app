@@ -4,7 +4,7 @@ const API_KEY = process.env.MEMS_API_KEY;
 const BASE_URL = 'https://b2b-mems.ru/api/v1/client-api';
 const OUT_FILE = 'assets/mems_prices.json';
 
-console.log('=== MEMS SYNC V2 ===');
+console.log('=== MEMS SYNC V3 ===');
 
 function writeEmpty(reason) {
   fs.mkdirSync('assets', { recursive: true });
@@ -45,31 +45,58 @@ async function fetchPage(cursor) {
   return res.json();
 }
 
-const NOT_PART = [
-  'шлейф', 'стекл', 'тачскрин', 'рамк', 'рамка', 'камер', 'разъем', 'разъём',
-  'кнопк', 'динамик', 'микрофон', 'вибро', 'антенн', 'клемм', 'паяльн',
-  'инструмент', 'станция', 'анализатор', 'плат', 'контроллер', 'bms',
-  'программатор', 'jcid', 'поляриз', '2uul', 'проклейк', 'переклейк',
-  'полировк', 'реставрац', 'чистк', 'наклейк', 'sim', 'лоток', 'контейнер',
-  'повербанк', 'павербанк', 'power bank', 'зарядн', 'кабель', 'шнур',
-  'чехол', 'держател', 'наушник', 'гарнитур', 'bluetooth'
+// Слова, которые точно не являются модулем дисплея/АКБ
+const BAD_BASE = [
+  'шлейф', 'поляриз', '2uul', 'проклейк', 'переклейк',
+  'полировк', 'реставрац', 'чистк', 'наклейк',
+  'кнопк', 'камер', 'разъем', 'разъём', 'динамик', 'speaker',
+  'buzzer', 'микрофон', 'вибро', 'антенн', 'клемм', 'паяльн',
+  'инструмент', 'станция', 'анализатор', 'плат', 'контроллер',
+  'bms', 'программатор', 'jcid', 'повербанк', 'павербанк',
+  'power bank', 'зарядн', 'блок питания', 'кабель', 'шнур',
+  'чехол', 'держател', 'монопод', 'селфи', 'наушник', 'гарнитур',
+  'bluetooth', 'колонк', 'часы', 'браслет', 'робот', 'пылесос',
+  'ноутбук', 'самокат', 'sim', 'лоток', 'контейнер'
 ];
 
-const BAD_BATTERY = ['aa', 'aaa', '18650', '21700', 'крон', 'крона', 'пальчиков', 'мизинчиков', 'робот', 'пылесос'];
-
 function detectCategory(name) {
-  const low = name.toLowerCase();
-  if (NOT_PART.some((w) => low.includes(w))) return null;
+  const low = name.toLowerCase().trim();
 
-  if (low.includes('акб') || low.includes('аккумулятор') || low.includes('аккумуляторная батарея')) {
-    if (BAD_BATTERY.some((w) => low.includes(w))) return null;
+  if (BAD_BASE.some((w) => low.includes(w))) return null;
+
+  // Явно не модуль: начинается с рамки / стекла / тачскрина / шлейфа
+  if (/^(рамк|рамка|стекл|тачскрин|шлейф|кнопк|камер|разъем|разъём)/i.test(low)) {
+    return null;
+  }
+
+  // Защитное / дисплейное стекло, отдельный тачскрин
+  if (/^(стекл)/i.test(low)) return null;
+  if (/(защитное|дисплейное)\s+стекло/i.test(low)) return null;
+  if (/тачскрин/i.test(low) && !/дисплей|модуль|экран/i.test(low)) return null;
+  if (/стекл/i.test(low) && !/дисплей|модуль|экран/i.test(low)) return null;
+
+  // АКБ
+  const isBattery =
+    low.includes('акб') ||
+    low.includes('аккумулятор') ||
+    low.includes('аккумуляторная батарея') ||
+    low.includes('батарея');
+
+  if (isBattery) {
+    if (/\b(aa|aaa|18650|21700|крон|крона|пальчиков|мизинчиков|varcore|робот|пылесос)\b/i.test(low)) {
+      return null;
+    }
     return 'battery';
   }
 
-  if (low.includes('дисплей') || low.includes('экран')) return 'display';
-  if (low.includes('модуль') && (low.includes('amoled') || low.includes('oled') || low.includes('lcd'))) {
-    return 'display';
-  }
+  // Дисплей (в рамке / с рамкой — разрешено!)
+  const isDisplay =
+    low.includes('дисплей') ||
+    low.includes('экран') ||
+    (low.includes('модуль') && (low.includes('amoled') || low.includes('oled') || low.includes('lcd')));
+
+  if (isDisplay) return 'display';
+
   return null;
 }
 
@@ -98,7 +125,9 @@ function detectBrand(name) {
 
 function isOriginal(name) {
   const low = name.toLowerCase();
-  if (/неориг|копия|копи\b|аналог|реплик|incell|in-cell|\btft\b|эконом/i.test(low)) return false;
+  if (/неориг|копия|копи\b|аналог|реплик|incell|in-cell|\btft\b|эконом/i.test(low)) {
+    return false;
+  }
   return /ориг|original|100%\s*(orig|or|ориг)|\bservice\b|сервис/i.test(low);
 }
 
@@ -163,7 +192,10 @@ async function main() {
     });
   }
 
-  console.log(`Оригиналов (дисплеи+АКБ): ${originals.length}`);
+  const dispCount = originals.filter((x) => x.category === 'display').length;
+  const batCount = originals.filter((x) => x.category === 'battery').length;
+
+  console.log(`Оригиналов: всего ${originals.length}, дисплеев ${dispCount}, АКБ ${batCount}`);
 
   fs.mkdirSync('assets', { recursive: true });
   fs.writeFileSync(
