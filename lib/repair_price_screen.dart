@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'mems_service.dart';
 import 'repository.dart';
-import 'supplier_service.dart';
 
 class RepairPriceScreen extends StatefulWidget {
   final String category;
@@ -37,9 +37,8 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
   List<Map<String, dynamic>> _variants = [];
   int _selectedVariantIndex = 0;
   bool _wantBudget = false;
-  bool _hasFrame = false;
   bool _loading = true;
-  bool _searchingSupplier = false;
+  bool _searchingMems = false;
 
   @override
   void initState() {
@@ -88,7 +87,6 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       _variants = [];
       _selectedVariantIndex = 0;
       _wantBudget = false;
-      _hasFrame = false;
       _modelSearchController.clear();
     });
     final models = await _repo.getRepairModels(widget.category, brand);
@@ -99,12 +97,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     });
   }
 
-  int _pickVariantIndex({required bool wantBudget, required bool hasFrame}) {
+  int _pickVariantIndex({required bool wantBudget}) {
     final matching = <int>[];
     for (int i = 0; i < _variants.length; i++) {
       final v = _variants[i];
-      if ((v['is_budget'] == true) == wantBudget &&
-          (v['has_frame'] == true) == hasFrame) {
+      if ((v['is_budget'] == true) == wantBudget) {
         matching.add(i);
       }
     }
@@ -121,31 +118,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
   }
 
   void _applyQuality({required bool wantBudget}) {
-    final qVariants = _variants
-        .where((v) => (v['is_budget'] == true) == wantBudget)
-        .toList();
-    if (qVariants.isEmpty) return;
-
-    final hasNoFrame = qVariants.any((v) => v['has_frame'] != true);
-    final hasFrame = qVariants.any((v) => v['has_frame'] == true);
-    final frame = hasNoFrame ? false : hasFrame;
-
-    final idx = _pickVariantIndex(wantBudget: wantBudget, hasFrame: frame);
+    final idx = _pickVariantIndex(wantBudget: wantBudget);
     if (idx < 0) return;
 
     setState(() {
       _wantBudget = wantBudget;
-      _hasFrame = frame;
-      _selectedVariantIndex = idx;
-    });
-  }
-
-  void _applyFrame({required bool hasFrame}) {
-    final idx = _pickVariantIndex(wantBudget: _wantBudget, hasFrame: hasFrame);
-    if (idx < 0) return;
-
-    setState(() {
-      _hasFrame = hasFrame;
       _selectedVariantIndex = idx;
     });
   }
@@ -181,63 +158,121 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
         'is_budget': true,
         'has_frame': false,
         'tier': 'cheap_copy',
+        'is_risky': true,
       });
     }
 
     _variants = variants;
 
-    final wantBudget = !variants.any((v) => v['is_budget'] != true);
-    final qVariants = variants
-        .where((v) => (v['is_budget'] == true) == wantBudget)
-        .toList();
-
-    final hasNoFrame = qVariants.any((v) => v['has_frame'] != true);
-    final hasFrame = qVariants.any((v) => v['has_frame'] == true);
-    final frame = hasNoFrame ? false : hasFrame;
-
-    final idx = _pickVariantIndex(wantBudget: wantBudget, hasFrame: frame);
+    final hasOrig = variants.any((v) => v['is_budget'] != true);
+    final wantBudget = !hasOrig;
+    final idx = _pickVariantIndex(wantBudget: wantBudget);
 
     setState(() {
       _selectedModelId = modelId;
       _selectedModel = modelName;
       _wantBudget = wantBudget;
-      _hasFrame = frame;
       _selectedVariantIndex = idx >= 0 ? idx : 0;
       _modelSearchController.clear();
       _filteredModels = List.of(_models);
     });
   }
 
-  Future<void> _searchSupplier() async {
-    if (_searchingSupplier) return;
+  Future<void> _searchMems() async {
+    if (_searchingMems) return;
     if (_selectedBrand == null || _selectedModel == null) {
       _show('Сначала выберите модель');
       return;
     }
 
-    setState(() => _searchingSupplier = true);
+    setState(() => _searchingMems = true);
     try {
-      final result = await SupplierService.instance.search(
+      final results = await MemsService.instance.search(
         category: widget.category,
         brand: _selectedBrand!,
         model: _selectedModel!,
       );
       if (!mounted) return;
+
+      if (results.isEmpty) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Вспомогательный склад MEMS TECH'),
+            content: const Text(
+              'На складе MEMS не найдено оригиналов для выбранной модели.\n\n'
+              'Вспомогательный склад — не основной поставщик. Возможны задержки с поставкой и другое наличие.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Закрыть'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+
       await showDialog<void>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Поиск на вспомогательном складе'),
-          content: Text(result.message),
+        builder: (ctx) => AlertDialog(
+          title: const Text('Вспомогательный склад MEMS TECH'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Theme.of(ctx).colorScheme.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'Не основной склад — возможны задержки с поставкой. '
+                    'Найдены только оригиналы (дисплеи/АКБ). Цены оптовые, без работы.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: results.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final r = results[i];
+                      return ListTile(
+                        dense: true,
+                        title: Text(r.name, style: const TextStyle(fontSize: 13)),
+                        subtitle: Text(
+                          '${r.warehouse}${r.warehouse.isNotEmpty && r.available.isNotEmpty ? ' · ' : ''}${r.available.isEmpty ? '' : 'в наличии: ${r.available}'}'
+                          '\nАртикул: ${r.sku}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        trailing: Text(
+                          '${r.price.toStringAsFixed(0)} ₽',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(ctx),
               child: const Text('Закрыть'),
             ),
           ],
         ),
       );
     } finally {
-      if (mounted) setState(() => _searchingSupplier = false);
+      if (mounted) setState(() => _searchingMems = false);
     }
   }
 
@@ -272,21 +307,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     final hasBudget = _variants.any((v) => v['is_budget'] == true);
     final noOriginal = _variants.isNotEmpty && !hasOriginal;
 
-    final qualityVariants = _variants
-        .where((v) => (v['is_budget'] == true) == _wantBudget)
-        .toList();
-    final hasNoFrameOption =
-        qualityVariants.any((v) => v['has_frame'] != true);
-    final hasFrameOption = qualityVariants.any((v) => v['has_frame'] == true);
-    final showFrameSelector = widget.category == 'display' &&
-        hasNoFrameOption &&
-        hasFrameOption;
-
     final visibleIndices = <int>[];
     for (int i = 0; i < _variants.length; i++) {
-      final v = _variants[i];
-      if ((v['is_budget'] == true) == _wantBudget &&
-          (v['has_frame'] == true) == _hasFrame) {
+      if ((_variants[i]['is_budget'] == true) == _wantBudget) {
         visibleIndices.add(i);
       }
     }
@@ -299,11 +322,15 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
         ? _calcTotal(partPrice, isBudget: _wantBudget)
         : null;
 
+    final bool isRiskySelected = selectedVariant?['is_risky'] == true;
+
     final dropdownValue =
         (_selectedModelId != null &&
                 _filteredModels.any((m) => m['id'].toString() == _selectedModelId))
             ? _selectedModelId
             : null;
+
+    final searchActive = _modelSearchController.text.trim().isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
@@ -367,6 +394,31 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                   : null,
                             ),
                           ),
+                          if (searchActive && _filteredModels.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              constraints: const BoxConstraints(maxHeight: 240),
+                              decoration: BoxDecoration(
+                                border: Border.all(color: cs.outlineVariant),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: ListView.builder(
+                                shrinkWrap: true,
+                                itemCount: math.min(_filteredModels.length, 8),
+                                itemBuilder: (ctx, i) {
+                                  final m = _filteredModels[i];
+                                  return ListTile(
+                                    dense: true,
+                                    title: Text(
+                                      m['model'] as String,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    onTap: () => _onModelChanged(m['id'].toString()),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 8),
                           Text(
                             _filteredModels.isEmpty
@@ -408,40 +460,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                     value: _wantBudget,
                                     onChanged: (v) => _applyQuality(wantBudget: v),
                                   ),
-                                if (widget.category == 'display') ...[
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                                    child: Text(
-                                      'Исполнение дисплея:',
-                                      style: TextStyle(color: cs.onSurfaceVariant),
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                                    child: SegmentedButton<bool>(
-                                      segments: [
-                                        ButtonSegment<bool>(
-                                          value: false,
-                                          label: const Text('Без рамки'),
-                                          enabled: hasNoFrameOption,
-                                        ),
-                                        ButtonSegment<bool>(
-                                          value: true,
-                                          label: const Text('В рамке / с корпусом'),
-                                          enabled: hasFrameOption,
-                                        ),
-                                      ],
-                                      selected: {_hasFrame},
-                                      onSelectionChanged: (set) {
-                                        if (set.isEmpty) return;
-                                        _applyFrame(hasFrame: set.first);
-                                      },
-                                    ),
-                                  ),
-                                ],
                                 if (visibleIndices.length > 1)
                                   Padding(
-                                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                                     child: DropdownButtonFormField<int>(
                                       value: _selectedVariantIndex,
                                       isExpanded: true,
@@ -483,10 +504,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                     child: Row(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Icon(
-                                          Icons.warning_amber_rounded,
-                                          color: cs.onErrorContainer,
-                                        ),
+                                        Icon(Icons.warning_amber_rounded, color: cs.onErrorContainer),
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: Column(
@@ -506,11 +524,52 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                                 noOriginal
                                                     ? 'Для этой модели доступен только аналог. Ремонт выполняется без гарантии на запчасть.'
                                                     : 'Ремонт выполняется без гарантии на запчасть.',
+                                                style: TextStyle(color: cs.onErrorContainer),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (isRiskySelected)
+                                  Container(
+                                    margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: cs.errorContainer,
+                                      border: Border.all(color: cs.error, width: 2),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Icon(Icons.report_problem_rounded, color: cs.onErrorContainer),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                'НЕ РЕКОМЕНДУЕТСЯ К РЕМОНТУ',
                                                 style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
                                                   color: cs.onErrorContainer,
                                                 ),
                                               ),
-                                            ],
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          '• Гарантия на запчасть не предоставляется\n'
+                                          '• Возможны проблемы с работой датчиков\n'
+                                          '• Батарея может разряжаться быстрее\n'
+                                          '• Возможны проблемы с подсветкой и цветопередачей\n'
+                                          '• Рекомендуется только как временное решение',
+                                          style: TextStyle(
+                                            color: cs.onErrorContainer,
+                                            fontSize: 13,
+                                            height: 1.4,
                                           ),
                                         ),
                                       ],
@@ -547,9 +606,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                               _wantBudget
                                                   ? 'Стоимость ремонта (аналог):'
                                                   : 'Стоимость ремонта:',
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                              ),
+                                              style: const TextStyle(fontWeight: FontWeight.bold),
                                             ),
                                           ),
                                           Text(
@@ -569,15 +626,15 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                           ),
                           const SizedBox(height: 12),
                           OutlinedButton.icon(
-                            onPressed: _searchingSupplier ? null : _searchSupplier,
-                            icon: _searchingSupplier
+                            onPressed: _searchingMems ? null : _searchMems,
+                            icon: _searchingMems
                                 ? const SizedBox(
                                     width: 16,
                                     height: 16,
                                     child: CircularProgressIndicator(strokeWidth: 2),
                                   )
                                 : const Icon(Icons.travel_explore),
-                            label: const Text('Не нашли / нужно другое качество? Поиск на складе'),
+                            label: const Text('Найти оригинал на вспомогательном складе (MEMS TECH)'),
                           ),
                         ],
                       ],
