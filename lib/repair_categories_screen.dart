@@ -9,7 +9,7 @@ class RepairCategoriesScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Стоимость ремонта')),
-      body: Padding(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
@@ -64,6 +64,15 @@ class RepairCategoriesScreen extends StatelessWidget {
                     ),
                   );
                 },
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Card(
+              child: ListTile(
+                enabled: false,
+                leading: Icon(Icons.telegram),
+                title: Text('Настройка Telegram / YouTube'),
+                subtitle: Text('В разработке'),
               ),
             ),
           ],
