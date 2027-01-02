@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'mems_service.dart';
 import 'repository.dart';
+import 'session.dart';
 
 class RepairPriceScreen extends StatefulWidget {
   final String category;
@@ -97,22 +98,47 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     });
   }
 
+  int _rankOfTier(String? tier) {
+    switch (tier) {
+      case 'orig_100':
+        return 0;
+      case 'orig':
+        return 1;
+      case 'orig_mems':
+        return 2;
+      case 'oled':
+        return 3;
+      case 'incell':
+      case 'good_copy':
+        return 4;
+      case 'tft':
+      case 'lcd':
+        return 5;
+      case 'cheap_copy':
+        return 6;
+      default:
+        return 7;
+    }
+  }
+
   int _pickVariantIndex({required bool wantBudget}) {
     final matching = <int>[];
     for (int i = 0; i < _variants.length; i++) {
-      final v = _variants[i];
-      if ((v['is_budget'] == true) == wantBudget) {
+      if ((_variants[i]['is_budget'] == true) == wantBudget) {
         matching.add(i);
       }
     }
     if (matching.isEmpty) return -1;
 
     if (!wantBudget) {
-      final idx100 = matching.firstWhere(
-        (i) => _variants[i]['tier'] == 'orig_100',
-        orElse: () => matching.first,
-      );
-      return idx100;
+      matching.sort((a, b) {
+        final ra = _rankOfTier(_variants[a]['tier'] as String?);
+        final rb = _rankOfTier(_variants[b]['tier'] as String?);
+        if (ra != rb) return ra.compareTo(rb);
+        return ((_variants[a]['price'] as num?) ?? 0)
+            .compareTo((_variants[b]['price'] as num?) ?? 0);
+      });
+      return matching.first;
     }
     return matching.first;
   }
@@ -142,7 +168,6 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       _selectedBrand!,
       modelName,
     );
-    if (!mounted) return;
 
     List<Map<String, dynamic>> variants = [];
     if (info != null && info['variants'] is List) {
@@ -162,12 +187,61 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       });
     }
 
+    // Добавляем оригиналы с вспомогательного склада MEMS (только оригиналы)
+    try {
+      final memsItems = await MemsService.instance.search(
+        category: widget.category,
+        brand: _selectedBrand!,
+        model: modelName,
+      );
+
+      final seen = <String>{};
+      int added = 0;
+      for (final item in memsItems) {
+        final label = item.warehouse.isNotEmpty
+            ? 'Оригинал (MEMS · ${item.warehouse})'
+            : 'Оригинал (MEMS)';
+        final key = '$label|${item.price}';
+        if (seen.contains(key)) continue;
+        seen.add(key);
+
+        final lowName = item.name.toLowerCase();
+        final hasFrame = lowName.contains('рамк') ||
+            lowName.contains('с частью корпуса') ||
+            lowName.contains('с корпусом');
+
+        variants.add({
+          'label': label,
+          'price': item.price,
+          'is_budget': false,
+          'has_frame': hasFrame,
+          'tier': 'orig_mems',
+          'is_risky': false,
+          'source': 'mems',
+          'mems_sku': item.sku,
+          'mems_available': item.available,
+          'mems_warehouse': item.warehouse,
+        });
+        added++;
+        if (added >= 5) break;
+      }
+    } catch (_) {}
+
+    variants.sort((a, b) {
+      final ra = _rankOfTier(a['tier'] as String?);
+      final rb = _rankOfTier(b['tier'] as String?);
+      if (ra != rb) return ra.compareTo(rb);
+      return ((a['price'] as num?) ?? 0)
+          .compareTo((b['price'] as num?) ?? 0);
+    });
+
     _variants = variants;
 
     final hasOrig = variants.any((v) => v['is_budget'] != true);
     final wantBudget = !hasOrig;
     final idx = _pickVariantIndex(wantBudget: wantBudget);
 
+    if (!mounted) return;
     setState(() {
       _selectedModelId = modelId;
       _selectedModel = modelName;
@@ -178,7 +252,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     });
   }
 
-  Future<void> _searchMems() async {
+  Future<void> _searchMemsRaw() async {
     if (_searchingMems) return;
     if (_selectedBrand == null || _selectedModel == null) {
       _show('Сначала выберите модель');
@@ -201,7 +275,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
             title: const Text('Вспомогательный склад MEMS TECH'),
             content: const Text(
               'На складе MEMS не найдено оригиналов для выбранной модели.\n\n'
-              'Вспомогательный склад — не основной поставщик. Возможны задержки с поставкой и другое наличие.',
+              'Вспомогательный склад — не основной поставщик. Возможны задержки с поставкой.',
             ),
             actions: [
               TextButton(
@@ -248,7 +322,8 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                         dense: true,
                         title: Text(r.name, style: const TextStyle(fontSize: 13)),
                         subtitle: Text(
-                          '${r.warehouse}${r.warehouse.isNotEmpty && r.available.isNotEmpty ? ' · ' : ''}${r.available.isEmpty ? '' : 'в наличии: ${r.available}'}'
+                          '${r.warehouse}'
+                          '${r.available.isEmpty ? '' : ' · в наличии: ${r.available}'}'
                           '\nАртикул: ${r.sku}',
                           style: const TextStyle(fontSize: 11),
                         ),
@@ -323,6 +398,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
         : null;
 
     final bool isRiskySelected = selectedVariant?['is_risky'] == true;
+    final bool isMemsSelected = selectedVariant?['source'] == 'mems';
 
     final dropdownValue =
         (_selectedModelId != null &&
@@ -492,6 +568,24 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       },
                                     ),
                                   ),
+                                if (isMemsSelected)
+                                  Container(
+                                    margin: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: cs.tertiaryContainer,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      'Запчасть с вспомогательного склада MEMS. '
+                                      'Возможны задержки с поставкой. Наличие: '
+                                      '${selectedVariant['mems_available'] ?? '—'}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: cs.onTertiaryContainer,
+                                      ),
+                                    ),
+                                  ),
                                 if (_wantBudget || noOriginal)
                                   Container(
                                     margin: const EdgeInsets.symmetric(horizontal: 16),
@@ -624,18 +718,20 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                               ],
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          OutlinedButton.icon(
-                            onPressed: _searchingMems ? null : _searchMems,
-                            icon: _searchingMems
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.travel_explore),
-                            label: const Text('Найти оригинал на вспомогательном складе (MEMS TECH)'),
-                          ),
+                          if (Session.isAdmin) ...[
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: _searchingMems ? null : _searchMemsRaw,
+                              icon: _searchingMems
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.travel_explore),
+                              label: const Text('Поиск на вспомогательном складе (MEMS TECH) — админ'),
+                            ),
+                          ],
                         ],
                       ],
                     ),
