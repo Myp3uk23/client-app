@@ -278,21 +278,28 @@ function variant(s) {
     };
   }
 
-  // ================= АКБ: без слова "Оригинал" =================
-  if (s.category === 'battery') {
-    const maker = s.name.match(/VoltPack|Zevo|Pisen|JCID|премиум|усиленная/i);
-    const looksQuality = maker || /ориг|original|сервис|донор/i.test(s.name) || /(^|\s)OR(\s|,|$)/.test(s.name);
-    if (looksQuality) {
-      const mName = maker ? maker[0] : '';
-      return {
-        label: mName ? `Качественная копия (${mName})` : `Качественная копия`,
-        is_budget: true,
-        rank: 3,
-        tier: 'good_copy',
-        has_frame: false,
-        is_risky: false,
-      };
-    }
+  // ================= АКБ: просто название производителя =================
+if (s.category === 'battery') {
+  const maker = s.name.match(/VoltPack|Zevo|JCID|Pisen|премиум|усиленная/i);
+  let label = 'Стандарт';
+  if (maker) {
+    const m = maker[0].toLowerCase();
+    if (m.includes('voltpack')) label = 'VoltPack';
+    else if (m.includes('zevo')) label = 'Zevo';
+    else if (m.includes('jcid')) label = 'JCID';
+    else if (m.includes('pisen')) label = 'Pisen';
+    else if (m.includes('премиум')) label = 'Премиум';
+    else if (m.includes('усиленн')) label = 'Усиленная';
+  }
+  return {
+    label,
+    is_budget: true,
+    rank: label === 'Стандарт' ? 6 : 3,
+    tier: label === 'Стандарт' ? 'cheap_copy' : 'good_copy',
+    has_frame: false,
+    is_risky: false,
+  };
+}
     return {
       label: `Копия (стандарт)`,
       is_budget: true,
