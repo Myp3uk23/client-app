@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V18 ===');
+console.log('=== PARSER V19 ===');
 
 const INCLUDE_TABLETS = true;
 
@@ -246,6 +246,11 @@ function phoneModels(s) {
     if (/^Xiaomi (\d{4}[A-Z0-9]{3,}|BR50)$/i.test(model)) continue;
     if (!/\d|iPhone X|Nord/i.test(model) && model.split(' ').length < 2) continue;
 
+    // Убираем дублирование бренда в начале модели: "Honor 9X" -> "9X"
+    const bPrefix = new RegExp('^' + brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s+', 'i');
+    if (bPrefix.test(model)) model = model.replace(bPrefix, '').trim();
+    if (!model) continue;
+
     out.push({ brand, model });
   }
 
@@ -255,53 +260,114 @@ function phoneModels(s) {
 const isAccessory = (m) => /\b(Watch|AirPods|Band|Buds|Charge)\b/i.test(m);
 const isTablet = (m) => /(\bTab\b|Pad\b|Megapad)/i.test(m);
 
-// Возвращает tier + label + is_risky. hasBetter определяется позже при группировке.
 function variant(s) {
   const hasFrame = s.category === 'display' && /рамк|частью\s+корпуса|с\s+корпусом/i.test(s.name);
   const frameSuffix = hasFrame ? ', в рамке' : '';
 
+  // Оригинал 100% — единственный случай, когда мы называем АКБ оригиналом
   const isOrig100 = /ориг\w*\s*100|100%\s*(orig|or|ориг)|original\s*100%|100%[\s\-]*(or|orig|оригинал)/i.test(s.name);
-  const isVolt = s.category === 'battery' && /VoltPack/i.test(s.name);
-  const isZevo = s.category === 'battery' && /Zevo/i.test(s.name);
+
+  if (isOrig100) {
+    return {
+      label: `Оригинал 100%${frameSuffix}`,
+      is_budget: false,
+      rank: 0,
+      tier: 'orig_100',
+      has_frame: hasFrame,
+      is_risky: false,
+    };
+  }
+
+  // ================= АКБ: без слова "Оригинал" =================
+  if (s.category === 'battery') {
+    const maker = s.name.match(/VoltPack|Zevo|Pisen|JCID|премиум|усиленная/i);
+    const looksQuality = maker || /ориг|original|сервис|донор/i.test(s.name) || /(^|\s)OR(\s|,|$)/.test(s.name);
+    if (looksQuality) {
+      const mName = maker ? maker[0] : '';
+      return {
+        label: mName ? `Качественная копия (${mName})` : `Качественная копия`,
+        is_budget: true,
+        rank: 3,
+        tier: 'good_copy',
+        has_frame: false,
+        is_risky: false,
+      };
+    }
+    return {
+      label: `Копия (стандарт)`,
+      is_budget: true,
+      rank: 6,
+      tier: 'cheap_copy',
+      has_frame: false,
+      is_risky: false,
+    };
+  }
+
+  // ================= Дисплей =================
   const isOrigSimple =
     (/ориг|original|сервис|донор/i.test(s.name) || /(^|\s)(100%\s*)?OR(\s|,|$)/.test(s.name)) &&
     !/неориг/i.test(s.name);
 
-  if (isOrig100) {
-    return { label: `Оригинал 100%${frameSuffix}`, is_budget: false, rank: 0, tier: 'orig_100', has_frame: hasFrame, is_risky: false };
-  }
-  if (isVolt) {
-    return { label: `Оригинал (VoltPack)${frameSuffix}`, is_budget: false, rank: 1, tier: 'orig', has_frame: hasFrame, is_risky: false };
-  }
-  if (isZevo) {
-    return { label: `Оригинал (Zevo)${frameSuffix}`, is_budget: false, rank: 1, tier: 'orig', has_frame: hasFrame, is_risky: false };
-  }
   if (isOrigSimple) {
-    return { label: `Оригинал / Сервисный${frameSuffix}`, is_budget: false, rank: 1, tier: 'orig', has_frame: hasFrame, is_risky: false };
-  }
-
-  if (s.category === 'battery') {
-    const maker = s.name.match(/Pisen|JCID|премиум|усиленная/i);
-    if (maker) {
-      return { label: `Хорошая копия (${maker[0]})${frameSuffix}`, is_budget: true, rank: 3, tier: 'good_copy', has_frame: hasFrame, is_risky: false };
-    }
-    return { label: `Аналог (стандарт)${frameSuffix}`, is_budget: true, rank: 6, tier: 'cheap_copy', has_frame: hasFrame, is_risky: false };
+    return {
+      label: `Оригинал / Сервисный${frameSuffix}`,
+      is_budget: false,
+      rank: 1,
+      tier: 'orig',
+      has_frame: hasFrame,
+      is_risky: false,
+    };
   }
 
   if (/amoled|oled/i.test(s.name)) {
-    return { label: `Реплика OLED/AMOLED${frameSuffix}`, is_budget: true, rank: 2, tier: 'oled', has_frame: hasFrame, is_risky: false };
+    return {
+      label: `Реплика OLED/AMOLED${frameSuffix}`,
+      is_budget: true,
+      rank: 2,
+      tier: 'oled',
+      has_frame: hasFrame,
+      is_risky: false,
+    };
   }
   if (/in-?cell/i.test(s.name)) {
-    return { label: `Хорошая копия (INCELL)${frameSuffix}`, is_budget: true, rank: 3, tier: 'incell', has_frame: hasFrame, is_risky: true };
+    return {
+      label: `Хорошая копия (INCELL)${frameSuffix}`,
+      is_budget: true,
+      rank: 3,
+      tier: 'incell',
+      has_frame: hasFrame,
+      is_risky: true,
+    };
   }
   if (/\btft\b/i.test(s.name)) {
-    return { label: `Дешёвая копия (TFT)${frameSuffix}`, is_budget: true, rank: 4, tier: 'tft', has_frame: hasFrame, is_risky: true };
+    return {
+      label: `Дешёвая копия (TFT)${frameSuffix}`,
+      is_budget: true,
+      rank: 4,
+      tier: 'tft',
+      has_frame: hasFrame,
+      is_risky: true,
+    };
   }
   if (/\blcd\b/i.test(s.name)) {
-    return { label: `Дешёвая копия (LCD)${frameSuffix}`, is_budget: true, rank: 4, tier: 'lcd', has_frame: hasFrame, is_risky: true };
+    return {
+      label: `Дешёвая копия (LCD)${frameSuffix}`,
+      is_budget: true,
+      rank: 4,
+      tier: 'lcd',
+      has_frame: hasFrame,
+      is_risky: true,
+    };
   }
 
-  return { label: `Дешёвая копия (стандарт)${frameSuffix}`, is_budget: true, rank: 5, tier: 'cheap_copy', has_frame: hasFrame, is_risky: true };
+  return {
+    label: `Дешёвая копия (стандарт)${frameSuffix}`,
+    is_budget: true,
+    rank: 5,
+    tier: 'cheap_copy',
+    has_frame: hasFrame,
+    is_risky: true,
+  };
 }
 
 const groups = new Map();
@@ -330,11 +396,10 @@ const byRank = (a, b) => a.rank - b.rank || a.price - b.price;
 const items = [];
 
 for (const g of groups.values()) {
-  // Проверяем, есть ли у модели что-то лучшее (оригинал или OLED)
   const hasBetter = g.variants.some((v) => ['orig_100', 'orig', 'oled'].includes(v.tier));
 
-  // Переопределяем подписи INCELL/TFT, если есть что-то лучше
-  if (hasBetter) {
+  // "НЕ рекомендуется" только для дисплеев и только если есть что-то лучшее
+  if (hasBetter && g.category === 'display') {
     for (const v of g.variants) {
       const frameSuffix = v.has_frame ? ', в рамке' : '';
       if (v.tier === 'incell') {
@@ -361,7 +426,7 @@ for (const g of groups.values()) {
       is_budget,
       has_frame,
       tier,
-      is_risky,
+      is_risky: g.category === 'display' ? is_risky : false,
     }));
 
   if (!variants.length) continue;
