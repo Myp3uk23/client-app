@@ -19,7 +19,8 @@ class RepairPriceScreen extends StatefulWidget {
 }
 
 class _RepairPriceScreenState extends State<RepairPriceScreen> {
-  static const double _laborCost = 1500.0;
+  static const double _displayLabor = 1500.0;
+  static const double _batteryLabor = 1000.0;
   static const double _minDisplayTotal = 2800.0;
   static const double _minAnalogDisplayTotal = 2500.0;
 
@@ -40,6 +41,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
   bool _wantBudget = false;
   bool _loading = true;
   bool _searchingMems = false;
+
+  bool get _isBattery => widget.category == 'battery';
+  bool get _isDisplay => widget.category == 'display';
+
+  double get _laborCost => _isBattery ? _batteryLabor : _displayLabor;
 
   @override
   void initState() {
@@ -178,23 +184,21 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     }
     if (variants.isEmpty && info != null && info['price'] != null) {
       variants.add({
-        'label': 'Аналог (стандарт)',
+        'label': _isBattery ? 'Копия (стандарт)' : 'Аналог (стандарт)',
         'price': (info['price'] as num).toDouble(),
         'is_budget': true,
         'has_frame': false,
         'tier': 'cheap_copy',
-        'is_risky': true,
+        'is_risky': _isDisplay,
       });
     }
 
-    // Есть ли оригинал именно в прайсе KD (без MEMS)
     final bool hasLocalOriginal = variants.any(
       (v) => v['is_budget'] != true && v['source'] != 'mems',
     );
 
-    // MEMS добавляем ТОЛЬКО если в KD нет оригинала.
-    // Берём самый дешёвый MEMS-оригинал (MemsService.search уже сортирует по цене).
-    if (!hasLocalOriginal) {
+    // MEMS только для дисплеев и только если в KD нет оригинала
+    if (_isDisplay && !hasLocalOriginal) {
       try {
         final memsItems = await MemsService.instance.search(
           category: widget.category,
@@ -360,18 +364,22 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     return '${v.toStringAsFixed(isWhole ? 0 : 2)} ₽';
   }
 
-  /// Округление итоговой стоимости вверх до сотен (в нашу пользу).
   double _roundUpHundreds(num v) {
     return (v / 100).ceil() * 100.0;
   }
 
   double _calcTotal(double partPrice, {required bool isBudget}) {
     double base = partPrice + _laborCost;
-    if (widget.category == 'display') {
+    if (_isDisplay) {
       final minTotal = isBudget ? _minAnalogDisplayTotal : _minDisplayTotal;
       base = math.max(base, minTotal);
     }
     return _roundUpHundreds(base);
+  }
+
+  String _fullTitle(String brand, String model) {
+    if (model.toLowerCase().startsWith(brand.toLowerCase() + ' ')) return model;
+    return '$brand $model';
   }
 
   @override
@@ -402,7 +410,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
         ? _calcTotal(partPrice, isBudget: _wantBudget)
         : null;
 
-    final bool isRiskySelected = selectedVariant?['is_risky'] == true;
+    final bool isRiskySelected = _isDisplay && selectedVariant?['is_risky'] == true;
     final bool isMemsSelected = selectedVariant?['source'] == 'mems';
 
     final dropdownValue =
@@ -542,7 +550,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                               children: [
                                 if (hasOriginal && hasBudget)
                                   SwitchListTile(
-                                    title: const Text('Хочу дешевле (аналог)'),
+                                    title: Text(
+                                      _isBattery
+                                          ? 'Выбрать копию (дешевле)'
+                                          : 'Хочу дешевле (аналог)',
+                                    ),
                                     value: _wantBudget,
                                     onChanged: (v) => _applyQuality(wantBudget: v),
                                   ),
@@ -616,9 +628,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                noOriginal
-                                                    ? 'ОРИГИНАЛ ОТСУТСТВУЕТ В ПРАЙСЕ'
-                                                    : 'АНАЛОГ / РЕПЛИКА',
+                                                _isBattery
+                                                    ? 'КОПИЯ / АНАЛОГ'
+                                                    : (noOriginal
+                                                        ? 'ОРИГИНАЛ ОТСУТСТВУЕТ В ПРАЙСЕ'
+                                                        : 'АНАЛОГ / РЕПЛИКА'),
                                                 style: TextStyle(
                                                   fontWeight: FontWeight.bold,
                                                   color: cs.onErrorContainer,
@@ -626,9 +640,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                               ),
                                               const SizedBox(height: 4),
                                               Text(
-                                                noOriginal
-                                                    ? 'Для этой модели доступен только аналог. Ремонт выполняется без гарантии на запчасть.'
-                                                    : 'Ремонт выполняется без гарантии на запчасть.',
+                                                _isBattery
+                                                    ? 'Отличие только в производителе. Качество оригинала не гарантируется.'
+                                                    : (noOriginal
+                                                        ? 'Для этой модели доступен только аналог. Ремонт выполняется без гарантии на запчасть.'
+                                                        : 'Ремонт выполняется без гарантии на запчасть.'),
                                                 style: TextStyle(color: cs.onErrorContainer),
                                               ),
                                             ],
@@ -688,7 +704,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        '$_selectedBrand $_selectedModel',
+                                        _fullTitle(_selectedBrand!, _selectedModel!),
                                         style: const TextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.bold,
@@ -708,9 +724,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                         children: [
                                           Expanded(
                                             child: Text(
-                                              _wantBudget
+                                              _wantBudget && !_isBattery
                                                   ? 'Стоимость ремонта (аналог):'
-                                                  : 'Стоимость ремонта:',
+                                                  : (_wantBudget && _isBattery
+                                                      ? 'Стоимость ремонта (копия):'
+                                                      : 'Стоимость ремонта:'),
                                               style: const TextStyle(fontWeight: FontWeight.bold),
                                             ),
                                           ),
@@ -729,7 +747,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                               ],
                             ),
                           ),
-                          if (Session.isAdmin) ...[
+                          if (_isDisplay && Session.isAdmin) ...[
                             const SizedBox(height: 12),
                             OutlinedButton.icon(
                               onPressed: _searchingMems ? null : _searchMemsRaw,
