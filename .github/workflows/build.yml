@@ -49,6 +49,11 @@ jobs:
           PRICE_VERSION: ${{ github.run_number }}
         run: node .github/scripts/parse_price.js
 
+      - name: Синхронизировать каталог MEMS TECH
+        env:
+          MEMS_API_KEY: ${{ secrets.MEMS_API_KEY }}
+        run: node .github/scripts/sync_mems.js
+
       - name: Установить Pillow для иконок
         run: pip install pillow
 
@@ -65,6 +70,7 @@ jobs:
           path: |
             build/app/outputs/flutter-apk/app-release.apk
             assets/prices.json
+            assets/mems_prices.json
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -74,4 +80,5 @@ jobs:
           files: |
             build/app/outputs/flutter-apk/app-release.apk
             assets/prices.json
+            assets/mems_prices.json
           make_latest: true
