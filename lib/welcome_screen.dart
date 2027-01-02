@@ -16,7 +16,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Сервисный центр'),
+        title: const Text('Ремонт телефонов Черняховск'),
         actions: [
           IconButton(
             tooltip: 'Профиль / вход',
