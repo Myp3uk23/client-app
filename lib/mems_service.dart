@@ -55,7 +55,7 @@ class MemsService {
   }
 
   static const _suffixWords = {
-    'pro', 'plus', 'max', 'mini', 'ultra', 'lite', 'se', '5g', '4g', 'e', 'note'
+    'pro', 'plus', 'max', 'mini', 'ultra', 'lite', 'se', '5g', 'note', 'e'
   };
 
   static const _genericTokens = {
@@ -66,40 +66,59 @@ class MemsService {
     'аккумуляторная', 'батарея', 'оригинал', 'ориг', 'original', '100', 'шт',
   };
 
+  bool _isAlphaNum(int code) {
+    return (code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122) ||
+        (code >= 1040 && code <= 1103) ||
+        code == 1025 ||
+        code == 1105;
+  }
+
+  String _normalize(String s) {
+    return s
+        .toLowerCase()
+        .replaceAll(RegExp(r'\([^)]*\)'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   bool _matchesModel(String memsName, String localModel) {
-    var local = localModel.toLowerCase().replaceAll(RegExp(r'\([^)]*\)'), ' ');
-    var mems = memsName.toLowerCase().replaceAll(RegExp(r'\([^)]*\)'), ' ');
-
-    local = local.replaceAll(RegExp(r'\s+'), ' ').trim();
-    mems = mems.replaceAll(RegExp(r'\s+'), ' ').trim();
-
+    final local = _normalize(localModel);
+    final mems = _normalize(memsName);
     if (local.isEmpty) return false;
 
-    // Если в локальной модели есть бренд, оставляем его для точности,
-    // но убираем слишком общие токены, если после этого что-то осталось.
-    final localTokens = local.split(' ').where((t) => t.isNotEmpty).toList();
-    final specific = localTokens.where((t) => !_genericTokens.contains(t)).toList();
-    final phrase = (specific.isNotEmpty ? specific.join(' ') : local);
+    final tokens = local.split(' ').where((t) => t.isNotEmpty).toList();
+    final specific = tokens.where((t) => !_genericTokens.contains(t)).toList();
+    final phrase = (specific.isNotEmpty ? specific : tokens).join(' ');
+    if (phrase.isEmpty) return false;
 
-    final escaped = RegExp.escape(phrase);
-    final re = RegExp(
-      '(?<![a-zа-яё0-9])$escaped(?![a-zа-яё0-9])',
-      unicode: true,
-    );
-    final match = re.firstMatch(mems);
-    if (match == null) return false;
+    int start = 0;
+    while (true) {
+      final idx = mems.indexOf(phrase, start);
+      if (idx < 0) return false;
 
-    // Проверяем, что после найденной фразы нет чужого суффикса
-    // (например, локальная "iPhone 11" не должна цеплять "iPhone 11 Pro Max")
-    final tail = mems.substring(match.end).trimLeft();
-    if (tail.isNotEmpty) {
-      final nextWord = tail.split(RegExp(r'[\s,;]+')).first;
-      if (_suffixWords.contains(nextWord) && !phrase.contains(nextWord)) {
-        return false;
+      final end = idx + phrase.length;
+      final beforeOk = idx == 0 || !_isAlphaNum(mems.codeUnitAt(idx - 1));
+      final afterOk = end >= mems.length || !_isAlphaNum(mems.codeUnitAt(end));
+
+      if (beforeOk && afterOk) {
+        var tail = mems.substring(end).trimLeft();
+        tail = tail.replaceFirst(RegExp(r'^[^a-zа-яё0-9]+'), '');
+        final nextWord = tail.isEmpty
+            ? ''
+            : tail.split(RegExp(r'[^a-zа-яё0-9]+')).first;
+
+        final phraseTokens = phrase.split(' ');
+        if (nextWord.isEmpty ||
+            !_suffixWords.contains(nextWord) ||
+            phraseTokens.contains(nextWord)) {
+          return true;
+        }
       }
-    }
 
-    return true;
+      start = idx + 1;
+    }
   }
 
   Future<List<MemsItem>> search({
