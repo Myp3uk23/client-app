@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
-import 'welcome_screen.dart';
+import 'repair_categories_screen.dart';
 import 'services_screen.dart';
+import 'session.dart';
+import 'welcome_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   final Map<String, dynamic> user;
@@ -16,6 +18,7 @@ class HomeScreen extends StatelessWidget {
             tooltip: 'Выйти',
             icon: const Icon(Icons.logout),
             onPressed: () {
+              Session.clear();
               Navigator.pushAndRemoveUntil(
                 context,
                 MaterialPageRoute(builder: (_) => const WelcomeScreen()),
@@ -50,6 +53,18 @@ class HomeScreen extends StatelessWidget {
                 );
               },
               child: const Text('Услуги'),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const RepairCategoriesScreen(),
+                  ),
+                );
+              },
+              child: const Text('Расчёт стоимости ремонта'),
             ),
             const SizedBox(height: 16),
             const Text('Здесь скоро будут заявки и магазин.'),
