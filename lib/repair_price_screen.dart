@@ -146,6 +146,13 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       });
       return matching.first;
     }
+    matching.sort((a, b) {
+      final ra = _rankOfTier(_variants[a]['tier'] as String?);
+      final rb = _rankOfTier(_variants[b]['tier'] as String?);
+      if (ra != rb) return ra.compareTo(rb);
+      return ((_variants[a]['price'] as num?) ?? 0)
+          .compareTo((_variants[b]['price'] as num?) ?? 0);
+    });
     return matching.first;
   }
 
@@ -184,7 +191,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     }
     if (variants.isEmpty && info != null && info['price'] != null) {
       variants.add({
-        'label': _isBattery ? 'Копия (стандарт)' : 'Аналог (стандарт)',
+        'label': _isBattery ? 'Стандарт' : 'Аналог (стандарт)',
         'price': (info['price'] as num).toDouble(),
         'is_budget': true,
         'has_frame': false,
@@ -197,7 +204,6 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       (v) => v['is_budget'] != true && v['source'] != 'mems',
     );
 
-    // MEMS только для дисплеев и только если в KD нет оригинала
     if (_isDisplay && !hasLocalOriginal) {
       try {
         final memsItems = await MemsService.instance.search(
@@ -548,13 +554,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                if (hasOriginal && hasBudget)
+                                if (!_isBattery && hasOriginal && hasBudget)
                                   SwitchListTile(
-                                    title: Text(
-                                      _isBattery
-                                          ? 'Выбрать копию (дешевле)'
-                                          : 'Хочу дешевле (аналог)',
-                                    ),
+                                    title: const Text('Хочу дешевле (аналог)'),
                                     value: _wantBudget,
                                     onChanged: (v) => _applyQuality(wantBudget: v),
                                   ),
@@ -609,7 +611,43 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       ),
                                     ),
                                   ),
-                                if (_wantBudget || noOriginal)
+                                if (_isBattery)
+                                  Container(
+                                    margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: cs.errorContainer,
+                                      border: Border.all(color: cs.error),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Icon(Icons.warning_amber_rounded, color: cs.onErrorContainer),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'АКБ (аналог)',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  color: cs.onErrorContainer,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                'Отличие только в производителе. Качество оригинала не гарантируется.',
+                                                style: TextStyle(color: cs.onErrorContainer),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (!_isBattery && (_wantBudget || noOriginal))
                                   Container(
                                     margin: const EdgeInsets.symmetric(horizontal: 16),
                                     padding: const EdgeInsets.all(12),
@@ -628,11 +666,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                _isBattery
-                                                    ? 'КОПИЯ / АНАЛОГ'
-                                                    : (noOriginal
-                                                        ? 'ОРИГИНАЛ ОТСУТСТВУЕТ В ПРАЙСЕ'
-                                                        : 'АНАЛОГ / РЕПЛИКА'),
+                                                noOriginal
+                                                    ? 'ОРИГИНАЛ ОТСУТСТВУЕТ В ПРАЙСЕ'
+                                                    : 'АНАЛОГ / РЕПЛИКА',
                                                 style: TextStyle(
                                                   fontWeight: FontWeight.bold,
                                                   color: cs.onErrorContainer,
@@ -640,11 +676,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                               ),
                                               const SizedBox(height: 4),
                                               Text(
-                                                _isBattery
-                                                    ? 'Отличие только в производителе. Качество оригинала не гарантируется.'
-                                                    : (noOriginal
-                                                        ? 'Для этой модели доступен только аналог. Ремонт выполняется без гарантии на запчасть.'
-                                                        : 'Ремонт выполняется без гарантии на запчасть.'),
+                                                noOriginal
+                                                    ? 'Для этой модели доступен только аналог. Ремонт выполняется без гарантии на запчасть.'
+                                                    : 'Ремонт выполняется без гарантии на запчасть.',
                                                 style: TextStyle(color: cs.onErrorContainer),
                                               ),
                                             ],
@@ -722,14 +756,10 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                       Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Expanded(
+                                          const Expanded(
                                             child: Text(
-                                              _wantBudget && !_isBattery
-                                                  ? 'Стоимость ремонта (аналог):'
-                                                  : (_wantBudget && _isBattery
-                                                      ? 'Стоимость ремонта (копия):'
-                                                      : 'Стоимость ремонта:'),
-                                              style: const TextStyle(fontWeight: FontWeight.bold),
+                                              'Стоимость ремонта:',
+                                              style: TextStyle(fontWeight: FontWeight.bold),
                                             ),
                                           ),
                                           Text(
