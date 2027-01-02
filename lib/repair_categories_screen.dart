@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
 import 'port_repair_screen.dart';
 import 'repair_price_screen.dart';
+import 'simple_service_screen.dart';
 
 class RepairCategoriesScreen extends StatelessWidget {
   const RepairCategoriesScreen({super.key});
+
+  static const String _eraseDisclaimer =
+      'Внимание! При сбросе и раскодировке все данные с устройства '
+      '(контакты, фото, приложения, аккаунты) будут удалены без возможности восстановления.\n\n'
+      'Убедитесь, что важные данные сохранены.';
 
   @override
   Widget build(BuildContext context) {
@@ -67,12 +73,59 @@ class RepairCategoriesScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            const Card(
+            Card(
               child: ListTile(
-                enabled: false,
-                leading: Icon(Icons.telegram),
-                title: Text('Настройка Telegram / YouTube'),
-                subtitle: Text('В разработке'),
+                leading: const Icon(Icons.lock_open_outlined),
+                title: const Text('Раскодировка / сброс'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const SimpleServiceScreen(
+                        title: 'Раскодировка / сброс',
+                        disclaimer: _eraseDisclaimer,
+                        options: [
+                          ServiceOptionItem(
+                            title: 'Сброс до заводских настроек',
+                            price: 500,
+                            subtitle: 'Полное удаление всех данных с устройства',
+                          ),
+                          ServiceOptionItem(
+                            title: 'Раскодировка (разблокировка)',
+                            price: 1500,
+                            subtitle: 'Снятие блокировки устройства',
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.water_drop_outlined),
+                title: const Text('Восстановление утопленника'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const SimpleServiceScreen(
+                        title: 'Восстановление утопленника',
+                        options: [
+                          ServiceOptionItem(
+                            title: 'Восстановление после попадания влаги',
+                            price: 1000,
+                            subtitle: 'Чистка, диагностика и ремонт после воды',
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ],
