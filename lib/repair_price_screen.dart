@@ -294,7 +294,7 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                           Text(
                             _filteredModels.isEmpty
                                 ? 'Ничего не найдено'
-                                : 'Найдено моделей: ${_filteredModels.length}',
+                                : 'Или выберите свою модель',
                             style: TextStyle(color: cs.onSurfaceVariant),
                           ),
                           const SizedBox(height: 8),
