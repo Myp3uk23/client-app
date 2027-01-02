@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V19 ===');
+console.log('=== PARSER V20 ===');
 
 const INCLUDE_TABLETS = true;
 
@@ -47,6 +47,7 @@ function fail(msg) {
   console.error('ОШИБКА:', msg);
   process.exit(1);
 }
+
 if (!files.length) fail('Excel-файл не найден');
 console.log('FILE:', files[0]);
 
@@ -246,7 +247,6 @@ function phoneModels(s) {
     if (/^Xiaomi (\d{4}[A-Z0-9]{3,}|BR50)$/i.test(model)) continue;
     if (!/\d|iPhone X|Nord/i.test(model) && model.split(' ').length < 2) continue;
 
-    // Убираем дублирование бренда в начале модели: "Honor 9X" -> "9X"
     const bPrefix = new RegExp('^' + brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s+', 'i');
     if (bPrefix.test(model)) model = model.replace(bPrefix, '').trim();
     if (!model) continue;
@@ -264,7 +264,6 @@ function variant(s) {
   const hasFrame = s.category === 'display' && /рамк|частью\s+корпуса|с\s+корпусом/i.test(s.name);
   const frameSuffix = hasFrame ? ', в рамке' : '';
 
-  // Оригинал 100% — единственный случай, когда мы называем АКБ оригиналом
   const isOrig100 = /ориг\w*\s*100|100%\s*(orig|or|ориг)|original\s*100%|100%[\s\-]*(or|orig|оригинал)/i.test(s.name);
 
   if (isOrig100) {
@@ -279,32 +278,23 @@ function variant(s) {
   }
 
   // ================= АКБ: просто название производителя =================
-if (s.category === 'battery') {
-  const maker = s.name.match(/VoltPack|Zevo|JCID|Pisen|премиум|усиленная/i);
-  let label = 'Стандарт';
-  if (maker) {
-    const m = maker[0].toLowerCase();
-    if (m.includes('voltpack')) label = 'VoltPack';
-    else if (m.includes('zevo')) label = 'Zevo';
-    else if (m.includes('jcid')) label = 'JCID';
-    else if (m.includes('pisen')) label = 'Pisen';
-    else if (m.includes('премиум')) label = 'Премиум';
-    else if (m.includes('усиленн')) label = 'Усиленная';
-  }
-  return {
-    label,
-    is_budget: true,
-    rank: label === 'Стандарт' ? 6 : 3,
-    tier: label === 'Стандарт' ? 'cheap_copy' : 'good_copy',
-    has_frame: false,
-    is_risky: false,
-  };
-}
+  if (s.category === 'battery') {
+    const maker = s.name.match(/VoltPack|Zevo|JCID|Pisen|премиум|усиленная/i);
+    let label = 'Стандарт';
+    if (maker) {
+      const m = maker[0].toLowerCase();
+      if (m.includes('voltpack')) label = 'VoltPack';
+      else if (m.includes('zevo')) label = 'Zevo';
+      else if (m.includes('jcid')) label = 'JCID';
+      else if (m.includes('pisen')) label = 'Pisen';
+      else if (m.includes('премиум')) label = 'Премиум';
+      else if (m.includes('усиленн')) label = 'Усиленная';
+    }
     return {
-      label: `Копия (стандарт)`,
+      label,
       is_budget: true,
-      rank: 6,
-      tier: 'cheap_copy',
+      rank: label === 'Стандарт' ? 6 : 3,
+      tier: label === 'Стандарт' ? 'cheap_copy' : 'good_copy',
       has_frame: false,
       is_risky: false,
     };
@@ -336,6 +326,7 @@ if (s.category === 'battery') {
       is_risky: false,
     };
   }
+
   if (/in-?cell/i.test(s.name)) {
     return {
       label: `Хорошая копия (INCELL)${frameSuffix}`,
@@ -346,6 +337,7 @@ if (s.category === 'battery') {
       is_risky: true,
     };
   }
+
   if (/\btft\b/i.test(s.name)) {
     return {
       label: `Дешёвая копия (TFT)${frameSuffix}`,
@@ -356,6 +348,7 @@ if (s.category === 'battery') {
       is_risky: true,
     };
   }
+
   if (/\blcd\b/i.test(s.name)) {
     return {
       label: `Дешёвая копия (LCD)${frameSuffix}`,
@@ -405,7 +398,6 @@ const items = [];
 for (const g of groups.values()) {
   const hasBetter = g.variants.some((v) => ['orig_100', 'orig', 'oled'].includes(v.tier));
 
-  // "НЕ рекомендуется" только для дисплеев и только если есть что-то лучшее
   if (hasBetter && g.category === 'display') {
     for (const v of g.variants) {
       const frameSuffix = v.has_frame ? ', в рамке' : '';
@@ -454,6 +446,7 @@ items.forEach((i) => {
   const k = `${i.category}/${i.brand}`;
   brandCounts[k] = (brandCounts[k] || 0) + 1;
 });
+
 const sample = (a, n) => a.filter((_, i) => i % Math.max(1, Math.floor(a.length / n)) === 0).slice(0, n);
 
 console.log('ПРОЧИТАНО СТРОК:', rows.length);
