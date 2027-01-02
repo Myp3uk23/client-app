@@ -187,45 +187,45 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
       });
     }
 
-    // Добавляем оригиналы с вспомогательного склада MEMS (только оригиналы)
-    try {
-      final memsItems = await MemsService.instance.search(
-        category: widget.category,
-        brand: _selectedBrand!,
-        model: modelName,
-      );
+    // Есть ли оригинал именно в прайсе KD (без MEMS)
+    final bool hasLocalOriginal = variants.any(
+      (v) => v['is_budget'] != true && v['source'] != 'mems',
+    );
 
-      final seen = <String>{};
-      int added = 0;
-      for (final item in memsItems) {
-        final label = item.warehouse.isNotEmpty
-            ? 'Оригинал (MEMS · ${item.warehouse})'
-            : 'Оригинал (MEMS)';
-        final key = '$label|${item.price}';
-        if (seen.contains(key)) continue;
-        seen.add(key);
+    // MEMS добавляем ТОЛЬКО если в KD нет оригинала.
+    // Берём самый дешёвый MEMS-оригинал (MemsService.search уже сортирует по цене).
+    if (!hasLocalOriginal) {
+      try {
+        final memsItems = await MemsService.instance.search(
+          category: widget.category,
+          brand: _selectedBrand!,
+          model: modelName,
+        );
+        if (memsItems.isNotEmpty) {
+          final item = memsItems.first;
+          final lowName = item.name.toLowerCase();
+          final hasFrame = lowName.contains('рамк') ||
+              lowName.contains('с частью корпуса') ||
+              lowName.contains('с корпусом');
+          final label = hasFrame
+              ? 'Оригинал (MEMS), в рамке'
+              : 'Оригинал (MEMS)';
 
-        final lowName = item.name.toLowerCase();
-        final hasFrame = lowName.contains('рамк') ||
-            lowName.contains('с частью корпуса') ||
-            lowName.contains('с корпусом');
-
-        variants.add({
-          'label': label,
-          'price': item.price,
-          'is_budget': false,
-          'has_frame': hasFrame,
-          'tier': 'orig_mems',
-          'is_risky': false,
-          'source': 'mems',
-          'mems_sku': item.sku,
-          'mems_available': item.available,
-          'mems_warehouse': item.warehouse,
-        });
-        added++;
-        if (added >= 5) break;
-      }
-    } catch (_) {}
+          variants.add({
+            'label': label,
+            'price': item.price,
+            'is_budget': false,
+            'has_frame': hasFrame,
+            'tier': 'orig_mems',
+            'is_risky': false,
+            'source': 'mems',
+            'mems_sku': item.sku,
+            'mems_available': item.available,
+            'mems_warehouse': item.warehouse,
+          });
+        }
+      } catch (_) {}
+    }
 
     variants.sort((a, b) {
       final ra = _rankOfTier(a['tier'] as String?);
@@ -360,13 +360,18 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
     return '${v.toStringAsFixed(isWhole ? 0 : 2)} ₽';
   }
 
+  /// Округление итоговой стоимости вверх до сотен (в нашу пользу).
+  double _roundUpHundreds(num v) {
+    return (v / 100).ceil() * 100.0;
+  }
+
   double _calcTotal(double partPrice, {required bool isBudget}) {
-    final base = partPrice + _laborCost;
+    double base = partPrice + _laborCost;
     if (widget.category == 'display') {
       final minTotal = isBudget ? _minAnalogDisplayTotal : _minDisplayTotal;
-      return math.max(base, minTotal);
+      base = math.max(base, minTotal);
     }
-    return base;
+    return _roundUpHundreds(base);
   }
 
   @override
@@ -407,6 +412,11 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
             : null;
 
     final searchActive = _modelSearchController.text.trim().isNotEmpty;
+
+    final String memsWarehouse =
+        (selectedVariant?['mems_warehouse'] as String?)?.trim() ?? '';
+    final String memsAvailable =
+        (selectedVariant?['mems_available'] as String?)?.trim() ?? '';
 
     return Scaffold(
       appBar: AppBar(title: Text(widget.title)),
@@ -578,8 +588,9 @@ class _RepairPriceScreenState extends State<RepairPriceScreen> {
                                     ),
                                     child: Text(
                                       'Запчасть с вспомогательного склада MEMS. '
-                                      'Возможны задержки с поставкой. Наличие: '
-                                      '${selectedVariant['mems_available'] ?? '—'}',
+                                      'Возможны задержки с поставкой.'
+                                      '${memsWarehouse.isNotEmpty ? '\nСклад: $memsWarehouse' : ''}'
+                                      '\nНаличие: ${memsAvailable.isNotEmpty ? memsAvailable : '—'}',
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: cs.onTertiaryContainer,
