@@ -1,697 +1,307 @@
 const fs = require('fs');
+const path = require('path');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V15 ===');
+console.log('=== PARSER V16 ===');
 
-const CP1252_MAP = {
-  0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
-  0x2020: 0x86, 0x2021: 0x87, 0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A,
-  0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92,
-  0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97,
-  0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A, 0x203A: 0x9B, 0x0153: 0x9C,
-  0x017E: 0x9E, 0x0178: 0x9F
-};
-
-function charToByte(ch) {
-  if (!ch) return -1;
-  const cp = ch.codePointAt(0);
-  if (cp <= 255) return cp;
-  if (CP1252_MAP[cp] !== undefined) return CP1252_MAP[cp];
-  return -1;
-}
-
-function fixText(s) {
-  if (typeof s !== 'string' || !s) return '';
-  let out = '';
-  let i = 0;
-
-  while (i < s.length) {
-    const ch = s[i];
-    const cp = ch.codePointAt(0);
-
-    if ((cp === 0xD0 || cp === 0xD1) && i + 1 < s.length) {
-      const next = s[i + 1];
-      const nextCp = next.codePointAt(0);
-
-      if (nextCp === 0xFFFD || nextCp === 0x25AF) {
-        out += (cp === 0xD1) ? 'р' : 'Р';
-        i += 2;
-        continue;
-      }
-      if (next === ',') {
-        out += (cp === 0xD0) ? 'и' : 'ш';
-        i += 2;
-        continue;
-      }
-
-      const b2 = charToByte(next);
-      if (b2 >= 0x80 && b2 <= 0xBF) {
-        const code = ((cp & 0x1F) << 6) | (b2 & 0x3F);
-        out += String.fromCharCode(code);
-        i += 2;
-        continue;
-      }
-    }
-
-    if (cp >= 0x00C0 && cp <= 0x00FF && !/[а-яА-ЯёЁ]/.test(s)) {
-      try {
-        const dec = new TextDecoder('windows-1251').decode(Buffer.from([cp]));
-        if (dec && /[а-яА-ЯёЁ]/.test(dec)) {
-          out += dec;
-          i++;
-          continue;
-        }
-      } catch (e) {}
-    }
-
-    if (cp === 0xFFFD || cp === 0x25AF || cp === 0x00A4 || (cp < 32 && cp !== 9 && cp !== 10 && cp !== 13)) {
-      i++;
-      continue;
-    }
-
-    out += ch;
-    i++;
-  }
-
-  return out.replace(/[ÐÑðñ]/g, '');
-}
-
-function sanitizeModel(str) {
-  return str
-    .replace(/[ÐÑðñ]/g, '')
-    .replace(/\bLi\d+[A-Za-z0-9]+\b/gi, ' ')
-    .replace(/\b\d+\s*pin\b/gi, ' ')
-    .replace(/[^A-Za-zА-Яа-яЁё0-9\s\/+\-\(\)]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-const files = fs.readdirSync('.');
-const file = files.find(f => /\.(xls|xlsx)$/i.test(f) && !f.startsWith('~$') && !f.startsWith('.'));
-if (!file) {
-  console.log('NO EXCEL FILE');
-  process.exit(0);
-}
-console.log('FILE:', file);
-
-const wb = XLSX.readFile(file);
-const sheet = wb.Sheets[wb.SheetNames[0]];
-const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: null });
-console.log('ROWS:', rows.length);
-
-let priceCol = -1;
-for (let r = 0; r < Math.min(25, rows.length); r++) {
-  const row = rows[r] || [];
-  for (let c = 0; c < row.length; c++) {
-    const s = fixText(String(row[c] || '')).toLowerCase();
-    if (s.includes('оптов')) {
-      priceCol = c;
-      console.log('OPT COL:', c, 'ROW:', r);
-    }
-  }
-}
-if (priceCol < 0) {
-  for (let r = 0; r < Math.min(25, rows.length); r++) {
-    const row = rows[r] || [];
-    for (let c = 0; c < row.length; c++) {
-      const s = fixText(String(row[c] || '')).toLowerCase();
-      if (s.includes('рознич')) {
-        priceCol = c;
-        console.log('RETAIL COL:', c, 'ROW:', r);
-      }
-    }
-  }
-}
-if (priceCol < 0) {
-  console.log('PRICE COL NOT FOUND');
-  process.exit(0);
-}
-
-function toNum(v) {
-  if (v === null || v === undefined) return 0;
-  if (typeof v === 'number') return v;
-  const s = String(v).replace(/\u00a0/g, '').replace(/\s/g, '').replace(',', '.').replace(/[^0-9.]/g, '');
-  const n = parseFloat(s);
-  return isNaN(n) ? 0 : n;
-}
-
+const INCLUDE_TABLETS = false;
+const SECTIONS = { 'ДИСПЛЕИ': 'display', 'БАТАРЕИ ОРИГИНАЛЬНЫЕ': 'battery' };
 const BRANDS = [
-  ['Huawei Honor', 'Honor'], ['Honor', 'Honor'], ['Huawei', 'Huawei'],
-  ['Apple', 'Apple'], ['iPhone', 'Apple'],
-  ['Samsung', 'Samsung'], ['Galaxy', 'Samsung'],
-  ['Xiaomi', 'Xiaomi'], ['Redmi', 'Xiaomi'], ['POCO', 'Xiaomi'],
-  ['Realme', 'Realme'], ['OPPO', 'OPPO'], ['Vivo', 'Vivo'],
-  ['OnePlus', 'OnePlus'], ['Google Pixel', 'Google'], ['Pixel', 'Google'],
-  ['Tecno', 'Tecno'], ['Infinix', 'Infinix'], ['Itel', 'Itel'],
-  ['Nokia', 'Nokia'], ['Motorola', 'Motorola'], ['Sony', 'Sony'],
-  ['Meizu', 'Meizu'], ['ZTE', 'ZTE'], ['Nothing', 'Nothing']
+  [/^(Huawei\s+)?Honor\b/i, 'Honor'], [/^Huawei\b/i, 'Huawei'],
+  [/^(Apple\s+)?iPhone\b/i, 'Apple'], [/^Samsung\b/i, 'Samsung'],
+  [/^(Xiaomi|Redmi|Poco)\b/i, 'Xiaomi'], [/^Realme\b/i, 'Realme'],
+  [/^OPPO\b/i, 'OPPO'], [/^Vivo\b/i, 'Vivo'], [/^OnePlus\b/i, 'OnePlus'],
+  [/^(Google\s+)?Pixel\b/i, 'Google'], [/^Google\b/i, 'Google'],
+  [/^Tecno\b/i, 'Tecno'], [/^Infinix\b/i, 'Infinix'], [/^Itel\b/i, 'Itel'],
+  [/^Nokia\b/i, 'Nokia'], [/^Motorola\b/i, 'Motorola'], [/^Sony\b/i, 'Sony'],
+  [/^Meizu\b/i, 'Meizu'], [/^ZTE\b/i, 'ZTE'], [/^Nothing\b/i, 'Nothing'],
 ];
+// Всё, что идёт после этих слов, — не название модели
+const TAIL = /\s+(\+|с рамкой|в рамке|тачскрин|премиум|усиленн|ориг|VoltPack|Zevo|JCID|JC\b|Pisen|Hi-Copy|GENUINE|AAA?\b|OLED|AMOLED|In-?Cell|TFT|LCD|\d{3,5}\s?mAh|широкий|узкий|обратная).*$/i;
+const PART_CODE = /^(BL-?[A-Z0-9]+|B[MNP][A-Z0-9]{1,4}|BLP[A-Z0-9]+|HB[A-Z0-9]{5,}|Li\d{4}\w+|EB-\w+|SCUD\S*|HQ-\S+|WT-\S+|\d{6}-\d{4,5}|A\d{4})$/;
+const SAMSUNG_CODE = /\b(?:SM-)?([AGJMNSTXFEP]\d{3}[A-Z]{0,2}|i\d{4})\b/g;
 
-const BAD_COMMON = [
-  'плат', 'контроллер', 'bms', 'программатор', 'jcid', 'шлейф',
-  'разъем', 'разъём', 'клемм', 'паяльн', 'пленк', 'плёнк',
-  'кнопк', 'скотч', 'инструмент', 'станция', 'анализатор', 'ламп',
-  'корпус', 'крышк', 'камер', 'динамик', 'speaker', 'buzzer', 'микрофон',
-  'вибро', 'повербанк', 'павербанк', 'power bank', 'сзу', 'азу',
-  'зарядн', 'блок питания', 'кабель', 'шнур', 'гарнитур', 'наушник',
-  'bluetooth', 'колонк', 'часы', 'браслет', 'робот', 'пылесос',
-  'ноутбук', 'самокат', 'чехол', 'держател', 'монопод', 'селфи',
-  'поляриз', '2uul',
-  'проклейк', 'переклейк', 'полировк', 'реставрац', 'чистк', 'наклейк'
-];
+// Коды батарей, которые встречаются внутри названий (Nokia, Meizu, Huawei)
+const BATTERY_CODE = /\b(HB[A-Z0-9]{2,}(-[A-Z0-9]+)?\+?|HWBAS\d|B[LPV]-?[A-Z0-9]{2,3}|BV-\w+|(HE|HQ|LC|CN|WT|BA)\d{3}|P6[56]0|BT\d{2}[A-Z]?|BU\d{2}|BR\d{2})(?![\w-])/g;
+// Допустимые названия Galaxy — всё прочее (EB454357VU, B500AE, SP4960C3B) отбрасывается
+const GALAXY_NAME = /^(A\d{1,2}[se]?|J\d|M\d{2}|S\d{1,2}e?|S I{2,3}|Note|Z (Flip|Fold)\d?|Ace|Alpha|Core|Grand|Mega|Premier|Star|Y)(\s|$)/i;
 
-const BAD_BATTERY = [
-  'aa', 'aaa', '18650', '21700', 'крон', 'крона', 'пальчиков',
-  'мизинчиков', 'varcore', 'gp 1000', 'робот', 'пылесос'
-];
+// ---------- Чтение файла ----------
+const priceDate = (f) => {
+  const m = f.match(/(\d{2})\.(\d{2})\.(\d{4})/);
+  return m ? `${m[3]}${m[2]}${m[1]}` : '';
+};
+const files = ['.', 'price']
+  .filter((d) => fs.existsSync(d))
+  .flatMap((d) => fs.readdirSync(d).map((f) => path.join(d, f)))
+  .filter((f) => /\.xlsx?$/i.test(f) && !path.basename(f).startsWith('~$'))
+  .sort((a, b) => priceDate(b).localeCompare(priceDate(a)));
 
-function groupFromTitle(title) {
-  const t = title.toLowerCase();
-  if (t.includes('аксессуар') || t.includes('оборудован') || t.includes('запчаст') || t.includes('ноутбук') || t.includes('инструмент') || t.includes('расходн')) {
-    return '__reset__';
-  }
-  if (t.includes('аккумулятор') || t.includes('батаре')) return 'battery';
-  if (t.includes('диспле')) return 'display';
-  return null;
+function fail(msg) {
+  console.error('ОШИБКА:', msg);
+  process.exit(1); // сборка останавливается, чтобы не опубликовать пустой прайс
 }
-
-function detectCategory(low, currentGroup) {
-  if (low.startsWith('рамк') ||
-      low.includes('рамка дисплея') ||
-      low.includes('рамка для дисплея') ||
-      low.includes('рамка под дисплей')) {
-    return null;
-  }
-
-  if (/\b\d+\s*pin\b/i.test(low)) return null;
-
-  const isGlassOrTouchOnly =
-    (low.includes('стекл') || low.includes('тачскрин')) &&
-    !low.includes('дисплей') &&
-    !low.includes('модуль');
-
-  if (isGlassOrTouchOnly) return null;
-  if (BAD_COMMON.some(w => low.includes(w))) return null;
-
-  if (low.includes('акб') || low.includes('аккумулятор') || low.includes('аккумуляторная батарея')) {
-    if (BAD_BATTERY.some(w => low.includes(w))) return null;
-    return 'battery';
-  }
-
-  if (low.includes('дисплей')) return 'display';
-  if (low.includes('модуль') && (low.includes('amoled') || low.includes('oled') || low.includes('lcd'))) {
-    return 'display';
-  }
-
-  if (currentGroup === 'display' || currentGroup === 'battery') {
-    if (currentGroup === 'battery' && BAD_BATTERY.some(w => low.includes(w))) return null;
-    if (low.includes('стекл') && !low.includes('дисплей')) return null;
-    if (low.includes('тачскрин') && !low.includes('дисплей')) return null;
-    return currentGroup;
-  }
-
-  return null;
-}
-
-function detectVariant(rawName) {
-  const low = rawName.toLowerCase();
-
-  if (/ориг|ор[^а-яёa-z0-9]{0,2}г|original|сервис|с\s+донора|донор|100%\s*or/i.test(rawName)) {
-    return { label: 'Оригинал / Сервисный', is_budget: false, rank: 0 };
-  }
-
-  if (/amoled|oled/i.test(low)) return { label: 'Аналог (OLED/AMOLED)', is_budget: true, rank: 1 };
-  if (/incell|in-cell/i.test(low) || /(^|[^a-zа-яё0-9])inc([^a-zа-яё0-9]|$)/i.test(low)) {
-    return { label: 'Аналог (INCELL)', is_budget: true, rank: 2 };
-  }
-  if (/tft/i.test(low)) return { label: 'Аналог (TFT)', is_budget: true, rank: 3 };
-  if (/lcd/i.test(low)) return { label: 'Аналог (LCD)', is_budget: true, rank: 4 };
-  if (/копи|реплик|аналог|эконом|неориг/i.test(rawName)) {
-    return { label: 'Аналог', is_budget: true, rank: 5 };
-  }
-
-  return { label: 'Аналог (стандарт)', is_budget: true, rank: 5 };
-}
-
-const CLEAN_WORDS = /(?<![\p{L}\p{N}])(?:amoled|oled|lcd|tft|incell|inc|ориг[а-яё]*|ор[^а-яёa-z0-9]{0,2}г|копи[а-яё]*|реплик[а-яё]*|аналог[а-яё]*|сервис[а-яё]*|съемн[а-яё]*|съёмн[а-яё]*|рамк[а-яё]*|тачскрин[а-яё]*|дисплей[а-яё]*|экран[а-яё]*|модул[а-яё]*|черн[а-яё]*|бел[а-яё]*|син[а-яё]*|красн[а-яё]*|зелен[а-яё]*|золот[а-яё]*|серебр[а-яё]*|сер[ыо][а-яё]*|графит[а-яё]*|титан[а-яё]*|фиолетов[а-яё]*|розов[а-яё]*|желт[а-яё]*|оранж[а-яё]*|голуб[а-яё]*|бирюзов[а-яё]*|бордов[а-яё]*|пурпурн[а-яё]*|оникс[а-яё]*|black|white|blue|gold|silver|gray|grey|green|red|purple|pink|yellow|original|oem|copy|2uul|проклейк[а-яё]*|переклейк[а-яё]*|полировк[а-яё]*|реставрац[а-яё]*|чистк[а-яё]*|наклейк[а-яё]*|шт|100%\s*or|100%)(?![\p{L}\p{N}])/giu;
-
-function stripExtras(s) {
-  return s
-    .replace(/\s*\+\s*.*$/i, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function cleanModelSegment(raw) {
-  let s = stripExtras(raw.split(',')[0]);
-  s = s.replace(CLEAN_WORDS, ' ');
-  s = sanitizeModel(s);
-  s = s.replace(/\s*\/\s*/g, ' / ');
-  s = s.replace(/\s+/g, ' ').trim();
-  return s;
-}
-
-function expandAppleModel(text) {
-  const chunks = text.split('/').map(s => s.trim()).filter(Boolean);
-  const out = [];
-  let sawIphone = false;
-
-  for (const chunk of chunks) {
-    const m = chunk.match(/iPhone\s*(.*)$/i);
-    if (m) {
-      sawIphone = true;
-      let suffix = cleanModelSegment(m[1]);
-      if (suffix) out.push('iPhone ' + suffix);
-    } else if (sawIphone) {
-      const suffix = cleanModelSegment(chunk);
-      if (suffix && suffix.length <= 24) {
-        out.push('iPhone ' + suffix);
-      }
-    } else {
-      const c = cleanModelSegment(chunk);
-      if (/^Apple\b/i.test(c)) {
-        sawIphone = true;
-        const rest = c.replace(/^Apple\s+/i, '').trim();
-        if (rest) out.push('iPhone ' + rest);
-      }
-    }
-  }
-
-  const cleaned = [];
-  for (const item of out) {
-    let m = cleanModelSegment(item);
-    m = m.replace(/^iPhone\s*/i, '').trim();
-    if (!m) continue;
-    if (/проклей|переклей|полиров|реставр|чистк|наклей|ламин|пресс|pin/i.test(m)) continue;
-    cleaned.push('iPhone ' + m);
-  }
-
-  const seen = new Set();
-  const unique = [];
-  for (const c of cleaned) {
-    const k = c.toLowerCase();
-    if (!seen.has(k)) {
-      seen.add(k);
-      unique.push(c);
-    }
-  }
-  return unique;
-}
-
-function expandSamsungModel(text) {
-  let cleanText = text.replace(/^Samsung\s+/i, '').trim();
-  const m = cleanText.match(/Galaxy\s+(.+)$/i);
-  if (m) {
-    const before = cleanText.slice(0, m.index).trim();
-    const after = m[1];
-    const codes = before.split('/').map(s => s.trim()).filter(Boolean);
-    const names = after.split('/').map(s => s.trim()).filter(Boolean);
-
-    if (names.length > 1 && codes.length === names.length) {
-      return names.map((n, i) => `Galaxy ${n} (${codes[i]})`);
-    }
-    if (names.length > 1) {
-      return names.map(n => /^Galaxy\b/i.test(n) ? n : `Galaxy ${n}`);
-    }
-    if (names.length === 1 && codes.length === 1) {
-      return [`Galaxy ${names[0]} (${codes[0]})`];
-    }
-    if (names.length === 1) {
-      return [`Galaxy ${names[0]}`];
-    }
-  }
-
-  if (cleanText.includes('/')) {
-    const parts = cleanText.split('/').map(s => s.trim()).filter(Boolean);
-    if (parts.length > 1) {
-      const hasGalaxyPrefix = /^Galaxy\b/i.test(parts[0]);
-      return parts.map(p => {
-        if (/^Galaxy\b/i.test(p)) return p;
-        return hasGalaxyPrefix ? `Galaxy ${p}` : p;
-      });
-    }
-  }
-
-  return [cleanText];
-}
-
-function stripBrandPrefix(str, brandAlias) {
-  const escaped = brandAlias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp('^' + escaped + '\\s+', 'i');
-  return str.replace(re, '').trim();
-}
-
-function expandGenericModel(primaryBrand, text) {
-  if (!text.includes('/')) {
-    const cleaned = stripBrandPrefix(text, primaryBrand);
-    return [{ brand: primaryBrand, model: cleaned || text }];
-  }
-
-  const parts = text.split('/').map(s => s.trim()).filter(Boolean);
-  if (parts.length <= 1) {
-    const cleaned = stripBrandPrefix(text, primaryBrand);
-    return [{ brand: primaryBrand, model: cleaned || text }];
-  }
-
-  let familyPrefix = '';
-  if (/\bRedmi\b/i.test(parts[0])) familyPrefix = 'Redmi ';
-  else if (/\bPOCO\b/i.test(parts[0])) familyPrefix = 'POCO ';
-  else if (/\bGalaxy\b/i.test(parts[0])) familyPrefix = 'Galaxy ';
-  else if (primaryBrand === 'Xiaomi' && /\bNote\b/i.test(parts[0])) familyPrefix = 'Note ';
-
-  const results = [];
-  let currentBrand = primaryBrand;
-
-  for (let p of parts) {
-    let brand = currentBrand;
-    let seg = p.trim();
-
-    let foundBrand = null;
-    for (const [alias, b] of BRANDS) {
-      const re = new RegExp('(?<![a-zа-я0-9])' + alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-zа-я0-9])', 'i');
-      if (re.test(seg)) {
-        foundBrand = { alias, brand: b };
-        break;
-      }
-    }
-
-    if (foundBrand) {
-      brand = foundBrand.brand;
-      const aliasLow = foundBrand.alias.toLowerCase();
-      if (!['iphone', 'galaxy', 'pixel'].includes(aliasLow)) {
-        seg = stripBrandPrefix(seg, foundBrand.alias);
-      }
-      currentBrand = brand;
-    } else {
-      if (/^P\s*Smart\b/i.test(seg) || /^Mate\b/i.test(seg) || /^Nova\b/i.test(seg)) {
-        brand = 'Huawei';
-        currentBrand = 'Huawei';
-      } else if (familyPrefix && primaryBrand === 'Xiaomi') {
-        if (!seg.toLowerCase().startsWith(familyPrefix.trim().toLowerCase()) &&
-            /^(note|pro|plus|max|\d)/i.test(seg)) {
-          seg = familyPrefix + seg;
-        }
-      }
-    }
-
-    if (seg) results.push({ brand, model: seg });
-  }
-
-  const seen = new Set();
-  const unique = [];
-  for (const r of results) {
-    const k = r.brand + '|' + r.model.toLowerCase();
-    if (!seen.has(k)) {
-      seen.add(k);
-      unique.push(r);
-    }
-  }
-
-  return unique.length ? unique : [{ brand: primaryBrand, model: text }];
-}
-
-function parseNames(rawName, currentGroup) {
-  const name = fixText(rawName).trim();
-  const low = name.toLowerCase();
-
-  const category = detectCategory(low, currentGroup);
-  if (!category) return [];
-
-  const variant = detectVariant(name);
-
-  let text = name
-    .replace(/^\d\d-\d+\s*/, '')
-    .replace(/[()]/g, ' ')
-    .replace(/^(дисплейный\s+модуль|дисплей|экран|акб|аккумуляторная\s+батарея|аккумулятор|батарея)\b[\s,:\-]*(для\s+)?/i, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  let primaryBrand = null;
-  for (const [alias, b] of BRANDS) {
-    const re = new RegExp('(?<![a-zа-я0-9])' + alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-zа-я0-9])', 'i');
-    if (re.test(text)) {
-      primaryBrand = b;
-      break;
-    }
-  }
-  if (!primaryBrand) return [];
-
-  const results = [];
-
-  if (primaryBrand === 'Apple') {
-    const models = expandAppleModel(text);
-    for (const model of models) {
-      if (!model || model.length < 6) continue;
-      results.push({
-        category,
-        brand: 'Apple',
-        model: model.slice(0, 80),
-        variant_label: variant.label,
-        is_budget: variant.is_budget,
-        rank: variant.rank
-      });
-    }
-  } else if (primaryBrand === 'Samsung') {
-    const models = expandSamsungModel(text);
-    for (const mRaw of models) {
-      const m = cleanModelSegment(mRaw);
-      if (!m || m.length < 2) continue;
-      results.push({
-        category,
-        brand: 'Samsung',
-        model: m.slice(0, 80),
-        variant_label: variant.label,
-        is_budget: variant.is_budget,
-        rank: variant.rank
-      });
-    }
-  } else {
-    const expanded = expandGenericModel(primaryBrand, text);
-    for (const item of expanded) {
-      let m = cleanModelSegment(item.model);
-      if (!m || m.length < 2) continue;
-
-      if (item.brand === 'Xiaomi' && /^Xiaomi\s+/i.test(m)) {
-        m = m.replace(/^Xiaomi\s+/i, '').trim();
-      }
-      if ((item.brand === 'Honor' || item.brand === 'Huawei') &&
-          new RegExp('^' + item.brand + '\\s+', 'i').test(m)) {
-        m = m.replace(new RegExp('^' + item.brand + '\\s+', 'i'), '').trim();
-      }
-
-      results.push({
-        category,
-        brand: item.brand,
-        model: m.slice(0, 80),
-        variant_label: variant.label,
-        is_budget: variant.is_budget,
-        rank: variant.rank
-      });
-    }
-  }
-
-  const seen = new Set();
-  const unique = [];
-  for (const r of results) {
-    const k = r.brand + '|' + r.model.toLowerCase();
-    if (!seen.has(k)) {
-      seen.add(k);
-      unique.push(r);
-    }
-  }
-
-  return unique;
-}
-
-const groups = new Map();
-const samples = [];
-const rejectedSamples = [];
-const brandCounts = {};
-let pricedRows = 0;
-let acceptedRows = 0;
-let currentGroup = null;
-
-for (let r = 0; r < rows.length; r++) {
-  const row = rows[r] || [];
-  const price = toNum(row[priceCol]);
-
-  let name = '';
-  for (let c = 0; c < priceCol && c < row.length; c++) {
-    const v = row[c];
-    if (typeof v === 'string') {
-      const t = fixText(v.trim());
-      if (t.length > name.length && !/^\d[\d\-\s]+$/.test(t)) {
-        name = t;
-      }
-    }
-  }
-
-  if (price <= 0) {
-    if (name.length >= 3 && name.length <= 60) {
-      const grp = groupFromTitle(name);
-      if (grp === '__reset__') currentGroup = null;
-      else if (grp) currentGroup = grp;
-    }
-    continue;
-  }
-
-  pricedRows++;
-  if (name.length < 5) continue;
-
-  const parsedList = parseNames(name, currentGroup);
-
-  if (!parsedList.length) {
-    const low = name.toLowerCase();
-    if (rejectedSamples.length < 30 && (
-      low.includes('galaxy') ||
-      low.includes('iphone') ||
-      low.includes('honor') ||
-      low.includes('redmi') ||
-      low.includes('a515') ||
-      low.includes('amoled') ||
-      low.includes('oled')
-    )) {
-      rejectedSamples.push((currentGroup || 'null') + ' | ' + name.slice(0, 120));
-    }
-    continue;
-  }
-
-  acceptedRows++;
-
-  for (const parsed of parsedList) {
-    let is_budget = parsed.is_budget;
-    let label = parsed.variant_label;
-    let rank = parsed.rank;
-
-    if (parsed.category === 'display' && !is_budget && price < 1800) {
-      is_budget = true;
-      label = 'Аналог (стандарт)';
-      rank = 5;
-    }
-
-    brandCounts[parsed.brand] = (brandCounts[parsed.brand] || 0) + 1;
-
-    if (samples.length < 20) {
-      samples.push(
-        parsed.category + ' | ' + parsed.brand + ' | ' + parsed.model + ' | ' + label + ' | ' + price
-      );
-    }
-
-    const key = parsed.category + '|' + parsed.brand.toLowerCase() + '|' + parsed.model.toLowerCase();
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({
-      category: parsed.category,
-      brand: parsed.brand,
-      model: parsed.model,
-      variant_label: label,
-      is_budget,
-      rank,
-      price: Math.round(price * 100) / 100
-    });
-  }
-}
-
-const items = [];
-
-for (const variants of groups.values()) {
-  const dedupMap = new Map();
-  for (const v of variants) {
-    const k = v.variant_label + '|' + v.price;
-    if (!dedupMap.has(k)) {
-      dedupMap.set(k, {
-        label: v.variant_label,
-        price: v.price,
-        is_budget: v.is_budget,
-        rank: v.rank
-      });
-    }
-  }
-
-  let list = Array.from(dedupMap.values());
-
-  const budgetPrices = list.filter(v => v.is_budget).map(v => v.price);
-  if (budgetPrices.length > 0) {
-    const minBudget = Math.min(...budgetPrices);
-    for (const v of list) {
-      if (!v.is_budget && v.price < minBudget) {
-        v.is_budget = true;
-        v.label = 'Аналог (стандарт)';
-        v.rank = 5;
-      }
-    }
-  }
-
-  const origs = list
-    .filter(v => !v.is_budget)
-    .sort((a, b) => a.price - b.price)
-    .slice(0, 2);
-
-  const buds = list
-    .filter(v => v.is_budget)
-    .sort((a, b) => {
-      const ra = a.rank ?? 5;
-      const rb = b.rank ?? 5;
-      if (ra !== rb) return ra - rb;
-      return a.price - b.price;
-    })
-    .slice(0, 20);
-
-  list = [...origs, ...buds].map(v => ({
-    label: v.label,
-    price: v.price,
-    is_budget: v.is_budget
-  }));
-
-  if (list.length === 0) continue;
-
-  const defaultPrice = list[0].price;
-
-  items.push({
-    category: variants[0].category,
-    brand: variants[0].brand,
-    model: variants[0].model,
-    price: defaultPrice,
-    variants: list
+if (!files.length) fail('Excel-файл не найден');
+console.log('FILE:', files[0]);
+
+const wb = XLSX.readFile(files[0]);
+const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null });
+
+let nameCol = -1;
+let priceCol = -1;
+for (const row of rows.slice(0, 25)) {
+  (row || []).forEach((v, c) => {
+    const s = String(v || '').toLowerCase();
+    if (s.includes('номенклатура')) nameCol = c;
+    if (s.includes('оптов')) priceCol = c;
   });
 }
+if (nameCol < 0 || priceCol < 0) fail('Не найдены колонки названия и оптовой цены');
 
-console.log('PRICED ROWS:', pricedRows);
-console.log('ACCEPTED ROWS:', acceptedRows);
-console.log('BRAND_COUNTS:', JSON.stringify(brandCounts));
-console.log('SAMPLES:', JSON.stringify(samples));
-console.log('REJECTED_SAMPLES:', JSON.stringify(rejectedSamples));
-console.log('FOUND ITEMS:', items.length);
+const toNum = (v) =>
+  typeof v === 'number' ? v : parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.')) || 0;
 
-if (items.length === 0) {
-  console.log('NO ITEMS, USING DEMO');
-  items.push(
-    {
-      category: 'display',
-      brand: 'Samsung',
-      model: 'Galaxy A51 (A515F)',
-      price: 4500,
-      variants: [
-        { label: 'Оригинал / Сервисный', price: 4500, is_budget: false },
-        { label: 'Аналог (OLED/AMOLED)', price: 3000, is_budget: true },
-        { label: 'Аналог (INCELL)', price: 1800, is_budget: true }
-      ]
-    },
-    {
-      category: 'battery',
-      brand: 'Samsung',
-      model: 'Galaxy A52',
-      price: 1500,
-      variants: [
-        { label: 'Оригинал / Сервисный', price: 1500, is_budget: false }
-      ]
-    }
-  );
+// ---------- Отбор строк по разделам ----------
+const source = [];
+const rejected = [];
+let section = null;
+for (const row of rows) {
+  const name = String((row || [])[nameCol] || '').replace(/\s+/g, ' ').trim();
+  if (!name) continue;
+  const price = toNum(row[priceCol]);
+  if (price <= 0) {
+    section = SECTIONS[name.toUpperCase()] || null;
+    continue;
+  }
+  if (!section) continue;
+  const prefix = section === 'display' ? /^Дисплей / : /^АКБ /;
+  if (!prefix.test(name) || /\d+\s*pin\b/i.test(name)) {
+    rejected.push(`не товар раздела | ${name}`);
+    continue;
+  }
+  source.push({ category: section, name, price, body: name.replace(prefix, '').replace(/,\s*шт\.?$/i, '') });
 }
+
+// ---------- Samsung: словарь «код → модель» из самого прайса ----------
+function samsungNames(body) {
+  const m = body.match(/Gala[xg]y\s+([^()+]+)/i);
+  if (!m) return [];
+  const out = [];
+  let prev = '';
+  for (let seg of m[1].replace(TAIL, '').split('/')) {
+    seg = seg.replace(/Gala[xg]y\s*/i, '').replace(/["'”]/g, '').replace(/\b(Wi-?Fi|LTE|DS|Duos)\b/gi, '').trim();
+    if (!seg || PART_CODE.test(seg) && !/^[AMS]\d{2}$/.test(seg)) continue;
+    if (/^[45]G$/i.test(seg)) {
+      if (!prev) continue;
+      seg = `${prev.replace(/\s[45]G$/i, '')} ${seg}`;
+    }
+    seg = seg.replace(/^j(?=\d)/, 'J').replace(/^(A\d+)S\b/, '$1s');
+    if (!GALAXY_NAME.test(seg) || /^S6 lite/i.test(seg)) continue;
+    prev = seg;
+    // Год оставляем только там, где он отличает разные телефоны (A5 2016, J7 2017)
+    if (!/^(A[3-9]|J\d)( Prime| Plus)?( 20\d\d)/.test(seg)) seg = seg.replace(/\s20\d\d\b/, '');
+    out.push(`Galaxy ${seg.trim()}`);
+  }
+  return out;
+}
+
+const codeMap = new Map();
+for (const s of source) {
+  if (!/^Samsung\b/i.test(s.body)) continue;
+  const names = samsungNames(s.body);
+  const codes = [...s.body.matchAll(SAMSUNG_CODE)].map((m) => m[1]);
+  // Запоминаем только однозначные пары
+  if (names.length === 1) codes.forEach((c) => codeMap.set(c, names[0]));
+  else if (names.length === codes.length) codes.forEach((c, i) => codeMap.set(c, names[i]));
+}
+
+// ---------- Названия моделей ----------
+function modelPart(s) {
+  if (s.category === 'display') return s.body.split('+')[0].replace(TAIL, '');
+  // АКБ: модель либо перед скобками, либо внутри них (после кода батареи)
+  const m = s.body.match(/^([^(]*)(?:\((.*?)\))?/);
+  const head = m[1].replace(TAIL, '').trim();
+  const words = head.split(/[\s/]+/);
+  const onlyCodes = words.slice(1).every((w) => PART_CODE.test(w));
+  if (onlyCodes && m[2]) return `${words[0]} ${m[2]}`;
+  return head.split(' ').filter((w) => !PART_CODE.test(w)).join(' ');
+}
+
+function phoneModels(s) {
+  let text = s.body.startsWith('Samsung ') ? '' : modelPart(s);
+
+  if (/^Samsung\b/i.test(s.body)) {
+    let names = samsungNames(s.body);
+    if (!names.length) {
+      names = [...s.body.matchAll(SAMSUNG_CODE)].map((m) => codeMap.get(m[1])).filter(Boolean);
+    }
+    return names.map((model) => ({ brand: 'Samsung', model }));
+  }
+
+  text = text
+    .replace(/\bHnor\b/gi, 'Honor')
+    .replace(/\bRedmi\b/gi, 'Redmi')
+    // скобки с кодами убираем, но оставляем Nothing Phone (2a)
+    .replace(/\((?!\d[a-z]?\))[^()]*\)?/g, ' ')
+    .replace(/\b(Wi-?Fi|LTE)\b/gi, ' ')
+    .replace(/\b\d{1,2}\.\d{1,2}["'”]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const first = BRANDS.find(([re]) => re.test(text));
+  if (!first) return [];
+
+  const out = [];
+  let brand = first[1];
+  let prev = '';
+  for (let seg of text.split(/[\/\\]/)) {
+    seg = seg.replace(BATTERY_CODE, ' ').replace(/тех\.?\s*упак/gi, ' ').replace(/\s+/g, ' ').trim();
+    if (!seg || PART_CODE.test(seg) && !/^A\d{1,3}$/.test(seg)) continue;
+
+    const found = BRANDS.find(([re]) => re.test(seg));
+    if (found) {
+      if (found[1] !== brand) prev = '';
+      brand = found[1];
+    } else if (/^(Nova|Mate|P Smart|Enjoy)\b/i.test(seg)) {
+      brand = 'Huawei';
+    } else if (/^Narzo\b/i.test(seg)) {
+      brand = 'Realme';
+    }
+
+    // Убираем марку, кроме тех случаев, где она часть названия
+    seg = seg
+      .replace(/^Huawei\s+(?=Honor\b)/i, '')
+      .replace(/^(Huawei|Realme|OPPO|Vivo|OnePlus|Tecno|Infinix|Itel|Nokia|Motorola|Sony|Meizu|ZTE|Nothing|Apple)\s+/i, '')
+      .replace(/^Google\s+/i, '')
+      .trim();
+    // «OPPO Realme C75», «HE317 Nokia 6» — после снятия префикса марка могла смениться
+    const inner = BRANDS.find(([re]) => re.test(seg));
+    if (inner && inner[1] !== brand) brand = inner[1];
+    seg = seg.replace(/^(Realme|Nokia)\s+/i, '');
+    if (brand === 'Sony') seg = seg.replace(/\b([CDEFGHI]\d{4}|M35h)\b/g, '').trim();
+    if (!seg) continue;
+    if (brand === 'Xiaomi') seg = seg.replace(/^Xiaomi\s+(?=(Redmi|Poco|Mi)\b)/i, '');
+
+    // «Pad 7/7 Pro»: сокращение после планшета — тоже планшет
+    if (!INCLUDE_TABLETS && isTablet(prev) && /^(\d|Pro|Plus)/i.test(seg)) continue;
+
+    // Сокращённая запись: «5G», «Pro», «40 Pro», «Note 10S»
+    if (/^[45]G$/i.test(seg)) {
+      if (!prev) continue;
+      seg = `${prev.replace(/\s[45]G$/i, '')} ${seg}`;
+    } else if (/^(Pro|Plus|Max|Lite|Ultra)\b/i.test(seg)) {
+      if (!prev) continue;
+      seg = `${prev.replace(/(\s(Pro|Plus|Max|Lite|Ultra|[45]G))+$/i, '')} ${seg}`;
+    } else if (brand === 'Xiaomi' && (/^(Note|K\d)/i.test(seg) || (/^Redmi\b/i.test(prev) && /^(A\d|\d)/i.test(seg)) || /^A3 Pro/i.test(seg))) {
+      seg = `Redmi ${seg}`;
+    } else if (/^Poco\b/i.test(prev) && /^([CFMX]\d)/i.test(seg)) {
+      seg = `Poco ${seg}`;
+    } else if (/^(\d|Go\b)/i.test(seg) && brand !== 'Xiaomi' && brand !== 'Realme') {
+      const family = prev.match(/^(Pova|Spark|Camon|Hot|Note|Smart|Pixel|Nord|Nova)\b/i);
+      if (family) seg = `${family[1]} ${seg}`;
+    }
+    if (/^Nova\b/i.test(prev) && /^Y\d/i.test(seg)) seg = `Nova ${seg}`;
+    prev = seg;
+
+    // Внутри «Huawei Honor …» бывают модели Huawei и сокращения Honor
+    if (brand === 'Honor' && /^(P\d|Y\d|Mate|Nova|P Smart|Ascend)/i.test(seg)) brand = 'Huawei';
+    if (brand === 'Huawei' && /^X\d/i.test(seg)) brand = 'Honor';
+    if (brand === 'Huawei' && /^([MT]\d|Wiko)/i.test(seg)) continue;
+    if (brand === 'Honor' && /^X\d/i.test(seg)) seg = `Honor ${seg}`;
+    // Голое число («8», «13R», «3.4») дополняем маркой
+    if (/^\d/.test(seg) && brand !== 'Apple') seg = `${brand} ${seg}`;
+
+    // iPhone: «iPhone XS/XS Max»
+    let model = brand === 'Apple' && !/^iPhone/i.test(seg) ? `iPhone ${seg}` : seg;
+    model = model.replace(/["'”]/g, '').replace(/\s+/g, ' ').trim();
+    model = model.replace(/^(\S+)\s+\1\b/i, '$1');
+    if (/^Xiaomi (\d{4}[A-Z0-9]{3,}|BR50)$/i.test(model)) continue;
+    if (!/\d|iPhone X|Nord/i.test(model) && model.split(' ').length < 2) continue;
+    out.push({ brand, model });
+  }
+  return out;
+}
+
+const isAccessory = (m) => /\b(Watch|AirPods|Band|Buds|Charge)\b/i.test(m);
+const isTablet = (m) => /(\bTab\b|Pad\b|Megapad)/i.test(m);
+
+// ---------- Вариант запчасти ----------
+function variant(s) {
+  const original =
+    (/ориг|original|сервис|донор/i.test(s.name) || /(^|\s)(100%\s*)?OR(\s|,|$)/.test(s.name)) &&
+    !/неориг/i.test(s.name);
+  const frame = s.category === 'display' && /в рамке|с рамкой/i.test(s.name) ? ', в рамке' : '';
+
+  if (original) return { label: `Оригинал / Сервисный${frame}`, is_budget: false, rank: 0 };
+  if (s.category === 'battery') {
+    const maker = s.name.match(/VoltPack|Zevo|JCID|Pisen|премиум|усиленная/i);
+    return { label: maker ? `Аналог (${maker[0]})` : 'Аналог (стандарт)', is_budget: true, rank: 5 };
+  }
+  const types = [
+    [/oled/i, 'OLED/AMOLED', 1], [/in-?cell/i, 'INCELL', 2], [/\btft\b/i, 'TFT', 3], [/\blcd\b/i, 'LCD', 4],
+  ];
+  const t = types.find(([re]) => re.test(s.name)) || [null, 'стандарт', 5];
+  return { label: `Аналог (${t[1]})${frame}`, is_budget: true, rank: t[2] };
+}
+
+// ---------- Группировка ----------
+const groups = new Map();
+const accepted = [];
+for (const s of source) {
+  const models = phoneModels(s).filter(
+    (p) => !isAccessory(p.model) && (INCLUDE_TABLETS || !isTablet(p.model)),
+  );
+  if (!models.length) {
+    rejected.push(`нет модели телефона | ${s.name}`);
+    continue;
+  }
+  const v = variant(s);
+  accepted.push(`${s.name}  ->  ${models.map((p) => p.model).join(' ; ')}`);
+  for (const { brand, model } of models) {
+    const key = `${s.category}|${brand}|${model.toLowerCase()}`;
+    if (!groups.has(key)) groups.set(key, { category: s.category, brand, model, variants: [] });
+    groups.get(key).variants.push({ ...v, price: s.price });
+  }
+}
+
+const byRank = (a, b) => a.rank - b.rank || a.price - b.price;
+const items = [];
+for (const g of groups.values()) {
+  if (g.category === 'display') {
+    const analogs = g.variants.filter((v) => v.is_budget).map((v) => v.price);
+    const minAnalog = analogs.length ? Math.min(...analogs) : 0;
+    g.variants = g.variants.map((v) =>
+      !v.is_budget && (v.price < 1800 || v.price < minAnalog)
+        ? { ...v, label: 'Аналог (стандарт)', is_budget: true, rank: 5 }
+        : v,
+    );
+  }
+  // Один вариант на каждое название (цвета объединяются), с минимальной ценой
+  const unique = new Map();
+  for (const v of g.variants.sort(byRank)) if (!unique.has(v.label)) unique.set(v.label, v);
+  const variants = [...unique.values()].map(({ label, price, is_budget }) => ({ label, price, is_budget }));
+  items.push({ category: g.category, brand: g.brand, model: g.model, price: variants[0].price, variants });
+}
+if (!items.length) fail('Не найдено ни одной модели');
+
+// ---------- Диагностика ----------
+const brandCounts = {};
+items.forEach((i) => {
+  const k = `${i.category}/${i.brand}`;
+  brandCounts[k] = (brandCounts[k] || 0) + 1;
+});
+const sample = (a, n) => a.filter((_, i) => i % Math.max(1, Math.floor(a.length / n)) === 0).slice(0, n);
+console.log('ПРОЧИТАНО СТРОК:', rows.length);
+console.log('В РАЗДЕЛАХ ДИСПЛЕИ/АКБ:', source.length);
+console.log('ПРИНЯТО СТРОК:', accepted.length, '| ОТСЕЯНО:', rejected.length);
+console.log('МОДЕЛЕЙ:', items.length);
+console.log('ПО БРЕНДАМ:', brandCounts);
+console.log('ПРИМЕРЫ ПРИНЯТЫХ:\n' + sample(accepted, 25).join('\n'));
+console.log('ПРИМЕРЫ ОТСЕЯННЫХ:\n' + sample(rejected, 40).join('\n'));
 
 fs.mkdirSync('assets', { recursive: true });
 fs.writeFileSync(
   'assets/prices.json',
   JSON.stringify({ version: process.env.PRICE_VERSION || String(Date.now()), items }, null, 2),
-  'utf8'
 );
 console.log('SAVED TO assets/prices.json');
