@@ -6,6 +6,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'db.dart';
 import 'home_screen.dart';
 import 'register_screen.dart';
+import 'session.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -40,6 +41,9 @@ class _LoginScreenState extends State<LoginScreen> {
       _show('Неверный логин или пароль');
       return;
     }
+
+    Session.currentUser = user;
+
     if (!mounted) return;
     Navigator.pushReplacement(
       context,
@@ -77,7 +81,7 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final data = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
       final tag = (data['tag_name'] ?? '').toString();
       final latestVersion = tag.startsWith('v') ? tag.substring(1) : tag;
 
@@ -121,7 +125,8 @@ class _LoginScreenState extends State<LoginScreen> {
         });
       }
     }
-  }  
+  }
+
   void _show(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
