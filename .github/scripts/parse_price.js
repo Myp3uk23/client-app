@@ -2,9 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const XLSX = require('xlsx');
 
-console.log('=== PARSER V17 ===');
+console.log('=== PARSER V18 ===');
 
-const INCLUDE_TABLETS = true; // планшеты возвращены
+const INCLUDE_TABLETS = true;
 
 const SECTIONS = {
   'ДИСПЛЕИ': 'display',
@@ -25,7 +25,6 @@ const BRANDS = [
 
 const COLORS = /\b(черн[а-яё]*|бел[а-яё]*|син[а-яё]*|красн[а-яё]*|зелен[а-яё]*|золот[а-яё]*|серебр[а-яё]*|сер[ыо][а-яё]*|графит[а-яё]*|титан[а-яё]*|фиолетов[а-яё]*|розов[а-яё]*|желт[а-яё]*|оранж[а-яё]*|голуб[а-яё]*|бирюзов[а-яё]*|бордов[а-яё]*|пурпурн[а-яё]*|оникс[а-яё]*|black|white|blue|red|green|gold|silver|gray|grey|purple|pink|yellow|orange|titanium|graphite)\b/gi;
 
-// Всё, что идёт после этих слов, — не название модели
 const TAIL = /\s+(\+|с рамкой|в рамке|тачскрин|премиум|усиленн|ориг|VoltPack|Zevo|JCID|JC\b|Pisen|Hi-Copy|GENUINE|AAA?\b|OLED|AMOLED|In-?Cell|TFT|LCD|\d{3,5}\s?mAh|широкий|узкий|обратная).*$/i;
 
 const PART_CODE = /^(BL-?[A-Z0-9]+|B[MNP][A-Z0-9]{1,4}|BLP[A-Z0-9]+|HB[A-Z0-9]{5,}|Li\d{4}\w+|EB-\w+|SCUD\S*|HQ-\S+|WT-\S+|\d{6}-\d{4,5}|A\d{4})$/;
@@ -33,7 +32,6 @@ const SAMSUNG_CODE = /\b(?:SM-)?([AGJMNSTXFEP]\d{3}[A-Z]{0,2}|i\d{4})\b/g;
 const BATTERY_CODE = /\b(HB[A-Z0-9]{2,}(-[A-Z0-9]+)?\+?|HWBAS\d|B[LPV]-?[A-Z0-9]{2,3}|BV-\w+|(HE|HQ|LC|CN|WT|BA)\d{3}|P6[56]0|BT\d{2}[A-Z]?|BU\d{2}|BR\d{2})(?![\w-])/g;
 const GALAXY_NAME = /^(A\d{1,2}[se]?|J\d|M\d{2}|S\d{1,2}e?|S I{2,3}|Note|Z (Flip|Fold)\d?|Ace|Alpha|Core|Grand|Mega|Premier|Star|Y)(\s|$)/i;
 
-// ---------- Чтение файла ----------
 const priceDate = (f) => {
   const m = f.match(/(\d{2})\.(\d{2})\.(\d{4})/);
   return m ? `${m[3]}${m[2]}${m[1]}` : '';
@@ -49,7 +47,6 @@ function fail(msg) {
   console.error('ОШИБКА:', msg);
   process.exit(1);
 }
-
 if (!files.length) fail('Excel-файл не найден');
 console.log('FILE:', files[0]);
 
@@ -70,7 +67,6 @@ if (nameCol < 0 || priceCol < 0) fail('Не найдены колонки наз
 const toNum = (v) =>
   typeof v === 'number' ? v : parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.')) || 0;
 
-// ---------- Отбор строк по разделам ----------
 const source = [];
 const rejected = [];
 let section = null;
@@ -82,15 +78,10 @@ for (const row of rows) {
 
   if (price <= 0) {
     const upper = name.toUpperCase();
-    if (SECTIONS[upper]) {
-      section = SECTIONS[upper];
-    } else if (/^ДИСПЛЕИ\b/.test(upper)) {
-      section = 'display';
-    } else if (/^(БАТАРЕИ\s+ОРИГИНАЛЬНЫЕ|АККУМУЛЯТОРНЫЕ\s+БАТАРЕИ)\b/.test(upper)) {
-      section = 'battery';
-    } else {
-      section = null;
-    }
+    if (SECTIONS[upper]) section = SECTIONS[upper];
+    else if (/^ДИСПЛЕИ\b/.test(upper)) section = 'display';
+    else if (/^(БАТАРЕИ\s+ОРИГИНАЛЬНЫЕ|АККУМУЛЯТОРНЫЕ\s+БАТАРЕИ)\b/.test(upper)) section = 'battery';
+    else section = null;
     continue;
   }
 
@@ -113,7 +104,6 @@ for (const row of rows) {
   });
 }
 
-// ---------- Samsung: словарь «код → модель» из самого прайса ----------
 function samsungNames(body) {
   const m = body.match(/Gala[xg]y\s+([^()+]+)/i);
   if (!m) return [];
@@ -130,15 +120,12 @@ function samsungNames(body) {
       .trim();
 
     if (!seg || (PART_CODE.test(seg) && !/^[AMS]\d{2}$/.test(seg))) continue;
-
     if (/^[45]G$/i.test(seg)) {
       if (!prev) continue;
       seg = `${prev.replace(/\s[45]G$/i, '')} ${seg}`;
     }
-
     seg = seg.replace(/^j(?=\d)/, 'J').replace(/^(A\d+)S\b/, '$1s');
     if (!GALAXY_NAME.test(seg) || /^S6 lite/i.test(seg)) continue;
-
     prev = seg;
     if (!/^(A[3-9]|J\d)( Prime| Plus)?( 20\d\d)/.test(seg)) {
       seg = seg.replace(/\s20\d\d\b/, '');
@@ -157,10 +144,8 @@ for (const s of source) {
   else if (names.length === codes.length) codes.forEach((c, i) => codeMap.set(c, names[i]));
 }
 
-// ---------- Названия моделей ----------
 function modelPart(s) {
   if (s.category === 'display') return s.body.split('+')[0].replace(TAIL, '');
-
   const m = s.body.match(/^([^(]*)(?:\((.*?)\))?/);
   const head = m[1].replace(TAIL, '').trim();
   const words = head.split(/[\s/]+/);
@@ -211,11 +196,8 @@ function phoneModels(s) {
     if (found) {
       if (found[1] !== brand) prev = '';
       brand = found[1];
-    } else if (/^(Nova|Mate|P Smart|Enjoy)\b/i.test(seg)) {
-      brand = 'Huawei';
-    } else if (/^Narzo\b/i.test(seg)) {
-      brand = 'Realme';
-    }
+    } else if (/^(Nova|Mate|P Smart|Enjoy)\b/i.test(seg)) brand = 'Huawei';
+    else if (/^Narzo\b/i.test(seg)) brand = 'Realme';
 
     seg = seg
       .replace(/^Huawei\s+(?=Honor\b)/i, '')
@@ -227,12 +209,10 @@ function phoneModels(s) {
     if (inner && inner[1] !== brand) brand = inner[1];
 
     seg = seg.replace(/^(Realme|Nokia)\s+/i, '');
-
     if (brand === 'Sony') seg = seg.replace(/\b([CDEFGHI]\d{4}|M35h)\b/g, '').trim();
     if (!seg) continue;
 
     if (brand === 'Xiaomi') seg = seg.replace(/^Xiaomi\s+(?=(Redmi|Poco|Mi)\b)/i, '');
-
     if (!INCLUDE_TABLETS && isTablet(prev) && /^(\d|Pro|Plus)/i.test(seg)) continue;
 
     if (/^[45]G$/i.test(seg)) {
@@ -257,7 +237,6 @@ function phoneModels(s) {
     if (brand === 'Huawei' && /^X\d/i.test(seg)) brand = 'Honor';
     if (brand === 'Huawei' && /^([MT]\d|Wiko)/i.test(seg)) continue;
     if (brand === 'Honor' && /^X\d/i.test(seg)) seg = `Honor ${seg}`;
-
     if (/^\d/.test(seg) && brand !== 'Apple') seg = `${brand} ${seg}`;
 
     let model = brand === 'Apple' && !/^iPhone/i.test(seg) ? `iPhone ${seg}` : seg;
@@ -276,7 +255,7 @@ function phoneModels(s) {
 const isAccessory = (m) => /\b(Watch|AirPods|Band|Buds|Charge)\b/i.test(m);
 const isTablet = (m) => /(\bTab\b|Pad\b|Megapad)/i.test(m);
 
-// ---------- Вариант запчасти ----------
+// Возвращает tier + label + is_risky. hasBetter определяется позже при группировке.
 function variant(s) {
   const hasFrame = s.category === 'display' && /рамк|частью\s+корпуса|с\s+корпусом/i.test(s.name);
   const frameSuffix = hasFrame ? ', в рамке' : '';
@@ -288,103 +267,43 @@ function variant(s) {
     (/ориг|original|сервис|донор/i.test(s.name) || /(^|\s)(100%\s*)?OR(\s|,|$)/.test(s.name)) &&
     !/неориг/i.test(s.name);
 
-  const original = isOrig100 || isOrigSimple || isVolt || isZevo;
-
-  if (original) {
-    if (isOrig100) {
-      return {
-        label: `Оригинал 100%${frameSuffix}`,
-        is_budget: false,
-        rank: 0,
-        tier: 'orig_100',
-        has_frame: hasFrame,
-      };
-    }
-    if (isVolt) {
-      return {
-        label: `Оригинал (VoltPack)${frameSuffix}`,
-        is_budget: false,
-        rank: 1,
-        tier: 'orig',
-        has_frame: hasFrame,
-      };
-    }
-    if (isZevo) {
-      return {
-        label: `Оригинал (Zevo)${frameSuffix}`,
-        is_budget: false,
-        rank: 1,
-        tier: 'orig',
-        has_frame: hasFrame,
-      };
-    }
-    return {
-      label: `Оригинал / Сервисный${frameSuffix}`,
-      is_budget: false,
-      rank: 1,
-      tier: 'orig',
-      has_frame: hasFrame,
-    };
+  if (isOrig100) {
+    return { label: `Оригинал 100%${frameSuffix}`, is_budget: false, rank: 0, tier: 'orig_100', has_frame: hasFrame, is_risky: false };
+  }
+  if (isVolt) {
+    return { label: `Оригинал (VoltPack)${frameSuffix}`, is_budget: false, rank: 1, tier: 'orig', has_frame: hasFrame, is_risky: false };
+  }
+  if (isZevo) {
+    return { label: `Оригинал (Zevo)${frameSuffix}`, is_budget: false, rank: 1, tier: 'orig', has_frame: hasFrame, is_risky: false };
+  }
+  if (isOrigSimple) {
+    return { label: `Оригинал / Сервисный${frameSuffix}`, is_budget: false, rank: 1, tier: 'orig', has_frame: hasFrame, is_risky: false };
   }
 
   if (s.category === 'battery') {
     const maker = s.name.match(/Pisen|JCID|премиум|усиленная/i);
     if (maker) {
-      return {
-        label: `Хорошая копия (${maker[0]})${frameSuffix}`,
-        is_budget: true,
-        rank: 3,
-        tier: 'good_copy',
-        has_frame: hasFrame,
-      };
+      return { label: `Хорошая копия (${maker[0]})${frameSuffix}`, is_budget: true, rank: 3, tier: 'good_copy', has_frame: hasFrame, is_risky: false };
     }
-    return {
-      label: `Аналог (стандарт)${frameSuffix}`,
-      is_budget: true,
-      rank: 6,
-      tier: 'cheap_copy',
-      has_frame: hasFrame,
-    };
+    return { label: `Аналог (стандарт)${frameSuffix}`, is_budget: true, rank: 6, tier: 'cheap_copy', has_frame: hasFrame, is_risky: false };
   }
 
   if (/amoled|oled/i.test(s.name)) {
-    return {
-      label: `Реплика (OLED/AMOLED) — близко к оригиналу${frameSuffix}`,
-      is_budget: true,
-      rank: 2,
-      tier: 'oled',
-      has_frame: hasFrame,
-    };
+    return { label: `Реплика OLED/AMOLED${frameSuffix}`, is_budget: true, rank: 2, tier: 'oled', has_frame: hasFrame, is_risky: false };
   }
   if (/in-?cell/i.test(s.name)) {
-    return {
-      label: `Хорошая копия (INCELL)${frameSuffix}`,
-      is_budget: true,
-      rank: 3,
-      tier: 'incell',
-      has_frame: hasFrame,
-    };
+    return { label: `Хорошая копия (INCELL)${frameSuffix}`, is_budget: true, rank: 3, tier: 'incell', has_frame: hasFrame, is_risky: true };
   }
-  if (/\btft\b|\blcd\b/i.test(s.name)) {
-    return {
-      label: `Дешёвая копия (TFT/LCD)${frameSuffix}`,
-      is_budget: true,
-      rank: 4,
-      tier: 'cheap_copy',
-      has_frame: hasFrame,
-    };
+  if (/\btft\b/i.test(s.name)) {
+    return { label: `Дешёвая копия (TFT)${frameSuffix}`, is_budget: true, rank: 4, tier: 'tft', has_frame: hasFrame, is_risky: true };
+  }
+  if (/\blcd\b/i.test(s.name)) {
+    return { label: `Дешёвая копия (LCD)${frameSuffix}`, is_budget: true, rank: 4, tier: 'lcd', has_frame: hasFrame, is_risky: true };
   }
 
-  return {
-    label: `Дешёвая копия (стандарт)${frameSuffix}`,
-    is_budget: true,
-    rank: 5,
-    tier: 'cheap_copy',
-    has_frame: hasFrame,
-  };
+  return { label: `Дешёвая копия (стандарт)${frameSuffix}`, is_budget: true, rank: 5, tier: 'cheap_copy', has_frame: hasFrame, is_risky: true };
 }
 
-// ---------- Группировка ----------
 const groups = new Map();
 const accepted = [];
 
@@ -411,7 +330,24 @@ const byRank = (a, b) => a.rank - b.rank || a.price - b.price;
 const items = [];
 
 for (const g of groups.values()) {
-  // Цвета уже срезаны, оригинал больше не понижается по цене
+  // Проверяем, есть ли у модели что-то лучшее (оригинал или OLED)
+  const hasBetter = g.variants.some((v) => ['orig_100', 'orig', 'oled'].includes(v.tier));
+
+  // Переопределяем подписи INCELL/TFT, если есть что-то лучше
+  if (hasBetter) {
+    for (const v of g.variants) {
+      const frameSuffix = v.has_frame ? ', в рамке' : '';
+      if (v.tier === 'incell') {
+        v.label = `INCELL (TFT) — НЕ рекомендуется к ремонту${frameSuffix}`;
+        v.is_risky = true;
+      } else if (v.tier === 'tft' || v.tier === 'lcd' || v.tier === 'cheap_copy') {
+        const typeName = v.tier === 'tft' ? 'TFT' : v.tier === 'lcd' ? 'LCD' : 'стандарт';
+        v.label = `Дешёвая копия (${typeName}) — НЕ рекомендуется${frameSuffix}`;
+        v.is_risky = true;
+      }
+    }
+  }
+
   const unique = new Map();
   for (const v of g.variants.sort(byRank)) {
     if (!unique.has(v.label)) unique.set(v.label, v);
@@ -419,12 +355,13 @@ for (const g of groups.values()) {
 
   const variants = [...unique.values()]
     .sort(byRank)
-    .map(({ label, price, is_budget, has_frame, tier }) => ({
+    .map(({ label, price, is_budget, has_frame, tier, is_risky }) => ({
       label,
       price,
       is_budget,
       has_frame,
       tier,
+      is_risky,
     }));
 
   if (!variants.length) continue;
@@ -440,7 +377,6 @@ for (const g of groups.values()) {
 
 if (!items.length) fail('Не найдено ни одной модели');
 
-// ---------- Диагностика ----------
 const brandCounts = {};
 items.forEach((i) => {
   const k = `${i.category}/${i.brand}`;
